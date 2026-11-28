@@ -4,6 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../power_history.dart';
 import '../today_usage.dart';
 import '../toon_client.dart';
 import '../widgets/common.dart';
@@ -16,37 +17,44 @@ class UsageScreen extends StatefulWidget {
 }
 
 class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
-  EnergySnapshot? _snap;
-  TodayUsage? _today;
-  String? _error;
-  final _todayService = TodayUsageService();
+  // Gedeeld over schermwissels heen: bij terugkomen staat alles er meteen.
+  static EnergySnapshot? _lastSnap;
+  static TodayUsage? _lastToday;
+  static final _todayService = TodayUsageService();
+  final _history = PowerHistory.instance;
 
-  // Live-samples van het stroomverbruik in deze sessie (max ~1 uur bij 10 s).
-  final List<(DateTime, double)> _samples = [];
-  static const _maxSamples = 360;
+  EnergySnapshot? _snap = _lastSnap;
+  TodayUsage? _today = _lastToday;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
+    _history.load(AppScope.read(context).host).then((_) {
+      if (mounted) setState(() {});
+    });
     startPolling();
   }
 
   @override
   Future<void> poll() async {
     try {
-      final client = AppScope.read(context).client;
+      final state = AppScope.read(context);
+      final client = state.client;
       final snap = await client.getEnergy();
       final today = await _todayService.update(client, snap);
+      final w = snap.houseW;
+      if (w != null) {
+        await _history.load(state.host);
+        await _history.add(snap.time, w);
+      }
+      _lastSnap = snap;
+      _lastToday = today;
       if (!mounted) return;
       setState(() {
         _snap = snap;
         _today = today;
         _error = null;
-        final w = snap.houseW;
-        if (w != null) {
-          _samples.add((snap.time, w));
-          if (_samples.length > _maxSamples) _samples.removeAt(0);
-        }
       });
     } catch (e) {
       if (!mounted) return;
@@ -146,7 +154,7 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
         ),
       ]),
       const SizedBox(height: 12),
-      _PowerChartCard(samples: _samples),
+      _PowerChartCard(samples: _history.samples),
       const SectionTitle('Meterstanden'),
       Card(
         child: Column(children: [
@@ -288,7 +296,7 @@ class _PowerChartCard extends StatelessWidget {
           children: [
             Text('Stroomverbruik',
                 style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-            Text('Live, sinds je dit scherm opende',
+            Text('Laatste uur, elke 10 seconden bijgewerkt',
                 style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: 16),
             SizedBox(height: 170, child: _LiveChart(samples: samples)),
@@ -340,18 +348,23 @@ class _LiveChart extends StatelessWidget {
     // van het interval, zo vallen ze op ronde kloktijden (14:05:00, 14:05:30…).
     final first = samples.first.$1;
     final t0 = DateTime(first.year, first.month, first.day);
-    final spots = [
-      for (final (time, w) in samples)
-        FlSpot(time.difference(t0).inMilliseconds / 1000.0, w),
-    ];
-    final span = spots.last.x - spots.first.x;
+    // Onderbreking in de lijn waar de app een tijd dicht was.
+    final spots = <FlSpot>[
+      for (final part in splitAtGaps(samples)) ...[
+        for (final (time, w) in part)
+          FlSpot(time.difference(t0).inMilliseconds / 1000.0, w),
+        FlSpot.nullSpot,
+      ],
+    ]..removeLast();
+    final real = spots.where((s) => !s.isNull()).toList();
+    final span = real.last.x - real.first.x;
     final xStep = _timeSteps
         .firstWhere((s) => span / s <= 4, orElse: () => _timeSteps.last)
         .toDouble();
     final showSeconds = xStep < 60;
 
     // y-as op ronde getallen, inclusief 0 zodat het vlak eerlijk is.
-    final ys = spots.map((s) => s.y);
+    final ys = real.map((s) => s.y);
     final lo = math.min(0.0, ys.reduce(math.min));
     final hi = math.max(0.0, ys.reduce(math.max));
     final yStep = _niceStep(hi - lo == 0 ? 100 : hi - lo, target: 5);
@@ -370,8 +383,8 @@ class _LiveChart extends StatelessWidget {
     return LineChart(
       duration: const Duration(milliseconds: 300),
       LineChartData(
-        minX: spots.first.x,
-        maxX: spots.last.x,
+        minX: real.first.x,
+        maxX: real.last.x,
         minY: minY,
         maxY: maxY,
         clipData: const FlClipData.all(),

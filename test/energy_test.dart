@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:toon_app/power_history.dart';
 import 'package:toon_app/today_usage.dart';
 import 'package:toon_app/toon_client.dart';
 
@@ -188,6 +189,23 @@ void main() {
       expect(back.since, base.since);
       expect(back.gasM3, 1.5);
       expect(back.elecKwh, 2.5);
+    });
+  });
+
+  group('grafiekgeschiedenis', () {
+    final t = DateTime(2026, 11, 28, 17, 0);
+    (DateTime, double) at(int sec, double w) => (t.add(Duration(seconds: sec)), w);
+
+    test('houdt alleen het laatste uur', () {
+      final s = [at(-4000, 1), at(-3500, 2), at(-10, 3), at(0, 4)];
+      trimSamples(s, t);
+      expect(s.map((e) => e.$2), [2, 3, 4]);
+    });
+
+    test('splitst waar de app dicht was', () {
+      final parts = splitAtGaps([at(0, 1), at(10, 2), at(20, 3), at(600, 4), at(610, 5)]);
+      expect(parts.map((p) => p.length), [3, 2]);
+      expect(splitAtGaps([]), isEmpty);
     });
   });
 }

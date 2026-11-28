@@ -8,7 +8,7 @@ de HTTP-API van de Toon, zonder cloud of tussenserver.
 | Tab | Functie | API |
 |---|---|---|
 | Verwarming | Kamertemperatuur, brander-status, setpoint ±0,5 °C, standen (Comfort/Thuis/Slapen/Weg), volgende programmawissel | `happ_thermstat` ✅ |
-| Verbruik | Stroom nu en gas vandaag in één oogopslag, stroom vandaag, gas laatste uur, live-grafiek stroomverbruik, meterstanden, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅, `hcb_rrd` (uur-historie) ⚠️ |
+| Verbruik | Stroom nu en gas vandaag in één oogopslag, stroom vandaag, gas laatste uur, grafiek stroomverbruik laatste uur (blijft bewaard bij tabwissel en herstart), meterstanden, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅, `hcb_rrd` (uur-historie) ⚠️ |
 | Programma | Weekprogramma aan/uit, terug naar programma, vakantiestand, temperatuur per stand | `changeSchemeState` ✅, `getThermostatStates` ⚠️ |
 | Instellingen | IP/poort, verbindingstest, **API-verkenner** | — |
 
@@ -146,6 +146,7 @@ lib/
   app_state.dart            IP/poort (shared_preferences) + client
   toon_client.dart          alle API-calls en modellen
   today_usage.dart          verbruik vandaag (Toon-historie + eigen terugval)
+  power_history.dart        bewaarde metingen voor de stroomgrafiek (laatste uur)
   widgets/common.dart       polling-mixin, kaarten, formatting
   screens/
     thermostat_screen.dart

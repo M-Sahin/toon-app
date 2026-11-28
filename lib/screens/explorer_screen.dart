@@ -21,16 +21,27 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
   bool _failed = false;
   bool _loading = false;
 
-  static final _presets = <String, String>{
-    'Thermostaat': '/happ_thermstat?action=getThermostatInfo',
-    'Standen (exp.)': '/happ_thermstat?action=getThermostatStates',
-    'Meters': '/hdrv_zwave?action=getDevices.json',
-    'Huidig verbruik (exp.)': '/happ_pwrusage?action=GetCurrentUsage',
-    'Gas per dag (exp.)':
+  /// Precies wat het verbruiksscherm opvraagt voor 'vandaag' (00:00 − 2 uur tot nu).
+  static String _todayRrd(String logger) {
+    final now = DateTime.now();
+    final from = DateTime(now.year, now.month, now.day).subtract(const Duration(hours: 2));
+    return '/hcb_rrd?action=getRrdData&loggerName=$logger&rra=5yrhours&readableTime=0&nullForNaN=1'
+        '&from=${from.millisecondsSinceEpoch ~/ 1000}&to=${now.millisecondsSinceEpoch ~/ 1000}';
+  }
+
+  static final _presets = <String, String Function()>{
+    'Thermostaat': () => '/happ_thermstat?action=getThermostatInfo',
+    'Standen (exp.)': () => '/happ_thermstat?action=getThermostatStates',
+    'Meters': () => '/hdrv_zwave?action=getDevices.json',
+    'Gas vandaag (exp.)': () => _todayRrd('gas_quantity'),
+    'Stroom vandaag normaal (exp.)': () => _todayRrd('elec_quantity_nt'),
+    'Stroom vandaag dal (exp.)': () => _todayRrd('elec_quantity_lt'),
+    'Huidig verbruik (exp.)': () => '/happ_pwrusage?action=GetCurrentUsage',
+    'Gas per dag (exp.)': () =>
         '/hcb_rrd?action=getRrdData&loggerName=gas_quantity&rra=10yrdays&readableTime=1&nullForNaN=1',
-    'Stroom per dag (exp.)':
+    'Stroom per dag (exp.)': () =>
         '/hcb_rrd?action=getRrdData&loggerName=elec_quantity_nt&rra=10yrdays&readableTime=1&nullForNaN=1',
-    'Kamertemp. (exp.)':
+    'Kamertemp. (exp.)': () =>
         '/hcb_rrd?action=getRrdData&loggerName=thermstat_currentTemp&rra=5yrhours&readableTime=1&nullForNaN=1',
   };
 
@@ -114,7 +125,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
                     child: ActionChip(
                       label: Text(e.key),
                       onPressed: () {
-                        _path.text = e.value;
+                        _path.text = e.value();
                         _go();
                       },
                     ),
