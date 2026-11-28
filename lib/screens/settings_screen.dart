@@ -184,7 +184,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 24),
         Center(
-          child: Text('Toon-app 0.5.0 · werkt alleen op je thuisnetwerk of via VPN',
+          child: Text('Toon-app 0.6.0 · werkt alleen op je thuisnetwerk of via VPN',
               textAlign: TextAlign.center,
               style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
         ),

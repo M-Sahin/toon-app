@@ -58,10 +58,11 @@ class _UsageScreenState extends State<UsageScreen> {
     final ec = EnergyColors.of(context);
     final gasToday = energy.today?.gas;
     final elecToday = energy.today?.elec;
-    final samples = mergeWithToon(
+    final samples = chartSeries(
       energy.history.samples,
       [for (final p in energy.toonFlow) (p.time, p.value)],
       s.time,
+      range: energy.chartRange,
     );
     final extra = [
       if (s.solarW != null) 'zon ${fmt(s.solarW, digits: 0, unit: ' W')}',
@@ -116,7 +117,12 @@ class _UsageScreenState extends State<UsageScreen> {
         ),
       ]),
       const SizedBox(height: 12),
-      _PowerChartCard(samples: samples, withToonData: energy.toonFlow.isNotEmpty),
+      _PowerChartCard(
+        samples: samples,
+        withToonData: energy.toonFlow.isNotEmpty,
+        range: energy.chartRange,
+        onRange: (r) => energy.chartRange = r,
+      ),
       const SectionTitle('Meterstanden'),
       Card(
         child: Column(children: [
@@ -241,13 +247,22 @@ class _MeterRow extends StatelessWidget {
   }
 }
 
-/// Kaart met de live-grafiek van het stroomverbruik in deze sessie.
+/// Kaart met de grafiek van het stroomverbruik, met keuze voor de periode.
 class _PowerChartCard extends StatelessWidget {
-  const _PowerChartCard({required this.samples, required this.withToonData});
+  const _PowerChartCard({
+    required this.samples,
+    required this.withToonData,
+    required this.range,
+    required this.onRange,
+  });
   final List<(DateTime, double)> samples;
 
-  /// Gaten zijn gevuld met 5-minutenpunten van de Toon.
+  /// De reeks bestaat (deels) uit 5-minutenpunten van de Toon.
   final bool withToonData;
+  final Duration range;
+  final ValueChanged<Duration> onRange;
+
+  static const _ranges = [Duration(hours: 1), Duration(hours: 6), Duration(hours: 24)];
 
   @override
   Widget build(BuildContext context) {
@@ -262,12 +277,31 @@ class _PowerChartCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Stroomverbruik',
-                style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            Row(children: [
+              Expanded(
+                child: Text('Stroomverbruik',
+                    style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+              ),
+              SegmentedButton<Duration>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                segments: [
+                  for (final r in _ranges)
+                    ButtonSegment(value: r, label: Text('${r.inHours}u')),
+                ],
+                selected: {range},
+                onSelectionChanged: (sel) => onRange(sel.first),
+              ),
+            ]),
+            const SizedBox(height: 4),
             Text(
-                hasGaps
-                    ? 'Laatste uur · gearceerd: app was dicht'
-                    : 'Laatste uur, elke 10 seconden bijgewerkt',
+                [
+                  withToonData ? 'Per 5 min van de Toon, plus live' : 'Eigen metingen, elke 10 s',
+                  if (hasGaps) withToonData ? 'gearceerd: geen gegevens' : 'gearceerd: app was dicht',
+                ].join(' · '),
                 style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: 16),
             SizedBox(
@@ -296,7 +330,7 @@ double _niceStep(double range, {int target = 4}) {
 }
 
 /// Tijdstappen in seconden die op klokwaarden vallen.
-const _timeSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+const _timeSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600];
 
 class _LiveChart extends StatelessWidget {
   const _LiveChart({required this.samples, required this.maxGap});

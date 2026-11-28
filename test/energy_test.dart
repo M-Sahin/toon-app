@@ -82,35 +82,59 @@ void main() {
     });
   });
 
-  group('valueAtMidnight', () {
+  group('dayStart', () {
     final midnight = DateTime(2026, 11, 28);
     RrdPoint at(int hour, double v) => RrdPoint(midnight.add(Duration(hours: hour)), v);
 
-    test('neemt het punt op middernacht', () {
-      expect(valueAtMidnight([at(-2, 10), at(-1, 20), at(0, 30), at(1, 40)], midnight), 30);
+    test('punt op of vóór middernacht geldt als 00:00', () {
+      final r = dayStart([at(-2, 10), at(-1, 20), at(0, 30), at(1, 40)], midnight)!;
+      expect((r.value, r.time), (30, midnight));
+      final r2 = dayStart([at(-2, 10), at(-1, 20), at(3, 40)], midnight)!;
+      expect((r2.value, r2.time), (20, midnight));
     });
-    test('anders het laatste punt ervóór', () {
-      expect(valueAtMidnight([at(-2, 10), at(-1, 20), at(1, 40)], midnight), 20);
+
+    test('nieuwe Toon: eerste uurpunt van vandaag, met dat tijdstip', () {
+      // Zoals bij de gebruiker: tot 13:00 null (niet in de lijst), daarna standen.
+      final r = dayStart([at(14, 7743150), at(15, 7743171), at(19, 7743415)], midnight)!;
+      expect(r.value, 7743150);
+      expect(r.time, midnight.add(const Duration(hours: 14)));
     });
-    test('anders het eerste punt binnen 90 minuten erna', () {
-      expect(valueAtMidnight([at(1, 40), at(2, 50)], midnight), 40);
-      expect(valueAtMidnight([at(2, 50)], midnight), isNull);
+
+    test('niets van vandaag geeft null', () {
+      expect(dayStart([], midnight), isNull);
+      expect(dayStart([at(25, 1)], midnight), isNull);
     });
   });
 
   group('combineToday', () {
-    final now = DateTime(2026, 11, 28, 17, 1);
+    final now = DateTime(2026, 11, 28, 19, 16);
     final midnight = DateTime(2026, 11, 28);
-    final estimate = TodayEstimate(since: DateTime(2026, 11, 28, 17, 0), gasM3: 0.01, elecKwh: 0.02);
+    final estimate = TodayEstimate(since: DateTime(2026, 11, 28, 17, 41), gasM3: 0.01, elecKwh: 0.02);
+    StartReading at(double v, [int hour = 0]) => StartReading(v, midnight.add(Duration(hours: hour)));
 
-    test('met historie: vanaf 00:00, stroom = afname normaal + dal', () {
-      final m = MidnightReadings(
-          midnight: midnight, gasM3: 4819.483, elecNormalKwh: 8211.043, elecLowKwh: 7716.734);
-      final t = combineToday(m, snapshot(time: now), estimate);
+    test('vanaf 00:00: stroom = afname normaal + dal', () {
+      final st = DayStarts(
+          midnight: midnight, gas: at(4819.483), elecNormal: at(8211.043), elecLow: at(7716.734));
+      final t = combineToday(st, snapshot(time: now), estimate);
       expect(t.gas.fromMidnight, isTrue);
       expect(t.gas.value, closeTo(1.873, 1e-6));
       expect(t.elec.fromMidnight, isTrue);
       expect(t.elec.value, closeTo(6.444, 1e-6));
+    });
+
+    test('nieuwe Toon: sinds het eerste uurpunt van vandaag', () {
+      final st = DayStarts(
+          midnight: midnight,
+          gas: at(4821.091, 14),
+          elecNormal: at(8211.043, 14),
+          elecLow: at(7720.0, 15));
+      final t = combineToday(st, snapshot(time: now), estimate);
+      expect(t.gas.fromMidnight, isFalse);
+      expect(t.gas.since, midnight.add(const Duration(hours: 14)));
+      expect(t.gas.value, closeTo(0.265, 1e-6));
+      // Stroom telt vanaf het latere beginmoment van de twee tarieven.
+      expect(t.elec.since, midnight.add(const Duration(hours: 15)));
+      expect(t.elec.value, closeTo(3.178, 1e-6));
     });
 
     test('zonder historie: eigen meting "sinds"', () {
@@ -121,74 +145,20 @@ void main() {
     });
 
     test('onaannemelijk verschil (andere eenheid) valt terug', () {
-      final m = MidnightReadings(midnight: midnight, gasM3: 4.819, elecNormalKwh: 8.2, elecLowKwh: 7.7);
-      final t = combineToday(m, snapshot(time: now), estimate);
-      expect(t.gas.fromMidnight, isFalse);
-      expect(t.elec.fromMidnight, isFalse);
+      final st = DayStarts(midnight: midnight, gas: at(4.819), elecNormal: at(8.2), elecLow: at(7.7));
+      final t = combineToday(st, snapshot(time: now), estimate);
+      expect(t.gas.since, estimate.since);
+      expect(t.elec.since, estimate.since);
     });
 
     test('historie van gisteren telt niet', () {
-      final m = MidnightReadings(
-          midnight: DateTime(2026, 11, 27), gasM3: 4819.0, elecNormalKwh: 8211.0, elecLowKwh: 7716.0);
-      final t = combineToday(m, snapshot(time: now), estimate);
-      expect(t.gas.fromMidnight, isFalse);
-    });
-  });
-
-  group('estimateToday', () {
-    final morning = DateTime(2026, 11, 28, 8, 12);
-
-    test('eerste meting van de dag wordt de basis', () {
-      final (base, est) = estimateToday(null, now: morning, gasM3: 4821.0, elecKwh: 15934.0);
-      expect(base.day, '2026-11-28');
-      expect(est.since, morning);
-      expect(est.gasM3, 0);
-      expect(est.elecKwh, 0);
-    });
-
-    test('later op de dag: verschil met de basis', () {
-      final (base, _) = estimateToday(null, now: morning, gasM3: 4821.0, elecKwh: 15934.0);
-      final (base2, est) = estimateToday(base,
-          now: DateTime(2026, 11, 28, 18, 0), gasM3: 4822.25, elecKwh: 15938.5);
-      expect(identical(base, base2), isTrue);
-      expect(est.since, morning);
-      expect(est.gasM3, closeTo(1.25, 1e-9));
-      expect(est.elecKwh, closeTo(4.5, 1e-9));
-    });
-
-    test('nieuwe dag begint opnieuw', () {
-      final (base, _) = estimateToday(null, now: morning, gasM3: 4821.0);
-      final next = DateTime(2026, 11, 29, 7, 30);
-      final (base2, est) = estimateToday(base, now: next, gasM3: 4824.0);
-      expect(base2.day, '2026-11-29');
-      expect(est.since, next);
-      expect(est.gasM3, 0);
-    });
-
-    test('lagere meterstand (meter vervangen) begint opnieuw', () {
-      final (base, _) = estimateToday(null, now: morning, gasM3: 4821.0);
-      final later = DateTime(2026, 11, 28, 12, 0);
-      final (_, est) = estimateToday(base, now: later, gasM3: 3.5);
-      expect(est.since, later);
-      expect(est.gasM3, 0);
-    });
-
-    test('meter die later verschijnt telt vanaf dan mee', () {
-      final (base, _) = estimateToday(null, now: morning, gasM3: 4821.0);
-      final (base2, est) = estimateToday(base,
-          now: DateTime(2026, 11, 28, 9, 0), gasM3: 4821.5, elecKwh: 100.0);
-      expect(base2.elecKwh, 100.0);
-      expect(est.elecKwh, 0);
-      expect(est.gasM3, closeTo(0.5, 1e-9));
-    });
-
-    test('basis overleeft opslaan en teruglezen', () {
-      final (base, _) = estimateToday(null, now: morning, gasM3: 1.5, elecKwh: 2.5);
-      final back = DayBaseline.fromJson(base.toJson())!;
-      expect(back.day, base.day);
-      expect(back.since, base.since);
-      expect(back.gasM3, 1.5);
-      expect(back.elecKwh, 2.5);
+      final st = DayStarts(
+          midnight: DateTime(2026, 11, 27),
+          gas: StartReading(4819.0, DateTime(2026, 11, 27)),
+          elecNormal: StartReading(8211.0, DateTime(2026, 11, 27)),
+          elecLow: StartReading(7716.0, DateTime(2026, 11, 27)));
+      final t = combineToday(st, snapshot(time: now), estimate);
+      expect(t.gas.since, estimate.since);
     });
   });
 
@@ -209,25 +179,31 @@ void main() {
     });
   });
 
-  group('mergeWithToon', () {
-    final now = DateTime(2026, 11, 28, 18, 24);
-    (DateTime, double) at(int min, double w) => (now.add(Duration(minutes: min)), w);
+  group('chartSeries', () {
+    final now = DateTime(2026, 11, 28, 18, 16);
+    (DateTime, double) at(int min, double w, [int sec = 0]) =>
+        (now.add(Duration(minutes: min, seconds: sec)), w);
 
-    test('vult het gat toen de app dicht was, niet waar de app zelf mat', () {
-      final own = [at(-43, 1500), at(-42, 1400), at(-1, 1100), at(0, 1086)];
-      final toon = [for (var m = -55; m <= 0; m += 5) at(m, 900)];
-      final merged = mergeWithToon(own, toon, now);
-      final toonTimes = merged.where((e) => e.$2 == 900).map((e) => now.difference(e.$1).inMinutes);
-      // -55 en -50: vóór de eerste eigen meting. -45 en -40 liggen binnen 2 min
-      // van de eigen metingen op -43/-42, 0 binnen 2 min van -1/0.
-      // -35 … -5 vullen het gat.
-      expect(toonTimes, [55, 50, 35, 30, 25, 20, 15, 10, 5]);
-      expect(merged.where((e) => e.$2 != 900).length, 4);
+    test('Toon-punten als basis, eigen metingen alleen na het laatste Toon-punt', () {
+      final toon = [for (var m = -56; m <= 4; m += 5) at(m, 900)]; // laatste (+4) ligt in de toekomst
+      final own = [at(-43, 1500), at(-42, 1400), at(-2, 1100, 30), at(-1, 1086), at(0, 1090)];
+      final series = chartSeries(own, toon, now);
+      // Toon -56 … -1 (12 punten), het lopende blok (+4) niet.
+      expect(series.where((e) => e.$2 == 900).length, 12);
+      // Laatste Toon-punt op -1: alleen de eigen meting daarna (0) telt.
+      expect(series.where((e) => e.$2 != 900).map((e) => e.$2), [1090]);
+      expect(series.last.$1, now);
     });
 
-    test('zonder Toon-punten: alleen eigen metingen binnen het uur', () {
-      final merged = mergeWithToon([at(-70, 1), at(-30, 2), at(0, 3)], [], now);
-      expect(merged.map((e) => e.$2), [2, 3]);
+    test('periode bepaalt hoe ver terug', () {
+      final toon = [for (var m = -300; m <= 0; m += 5) at(m, 900)];
+      expect(chartSeries([], toon, now).length, 13); // -60 … 0
+      expect(chartSeries([], toon, now, range: const Duration(hours: 6)).length, 61);
+    });
+
+    test('zonder Toon-punten: eigen metingen binnen de periode', () {
+      final series = chartSeries([at(-70, 1), at(-30, 2), at(0, 3)], [], now);
+      expect(series.map((e) => e.$2), [2, 3]);
     });
   });
 }

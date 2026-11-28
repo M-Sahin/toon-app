@@ -8,7 +8,7 @@ de HTTP-API van de Toon, zonder cloud of tussenserver.
 | Tab | Functie | API |
 |---|---|---|
 | Verwarming | Kamertemperatuur, brander-status, setpoint ±0,5 °C, standen (Comfort/Thuis/Slapen/Weg), volgende programmawissel | `happ_thermstat` ✅ |
-| Verbruik | Stroom nu en gas vandaag in één oogopslag, stroom vandaag, gas laatste uur, grafiek stroomverbruik laatste uur (meet door op elk tabblad, bewaard bij herstart, gaten gevuld uit de 5-minutenhistorie van de Toon), meterstanden, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅, `hcb_rrd` (historie) ⚠️ |
+| Verbruik | Stroom nu en gas vandaag in één oogopslag, stroom vandaag, gas laatste uur, grafiek stroomverbruik over 1, 6 of 24 uur (historie van de Toon per 5 minuten, plus live), meterstanden, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅, `hcb_rrd` (historie) ⚠️ |
 | Programma | Weekprogramma aan/uit, terug naar programma, vakantiestand, temperatuur per stand | `changeSchemeState` ✅, `getThermostatStates` ⚠️ |
 | Instellingen | IP/poort, verbindingstest, **API-verkenner** | — |
 
@@ -102,11 +102,23 @@ gelijk aan de indeling in de app van
 ### Verbruik vandaag
 
 "Gas vandaag" en "Stroom vandaag" (afname van het net) zijn de huidige meterstand min de
-stand om 00:00. Die laatste komt uit de uur-historie van de Toon
-(`hcb_rrd`, loggers `gas_quantity`, `elec_quantity_nt` en `elec_quantity_lt`) en wordt één
-keer per dag opgehaald. Lukt dat niet, dan onthoudt de app de eerste meterstand die ze op
-een dag ziet en toont ze het verbruik **sinds dat tijdstip** (bijv. "sinds 08:12" in plaats
-van "vanaf 00:00").
+vroegste stand van vandaag uit de uur-historie van de Toon (`hcb_rrd`, loggers
+`gas_quantity`, `elec_quantity_nt` en `elec_quantity_lt`):
+
+- heeft de Toon een stand van 00:00, dan staat er **"vanaf 00:00"**;
+- logt de Toon nog niet zo lang (bijv. net geïnstalleerd), dan telt de app vanaf het eerste
+  uurpunt van vandaag en staat er bijv. **"sinds 14:00"**.
+
+Geeft de Toon helemaal geen historie, dan onthoudt de app zelf de eerste meterstand die ze
+op een dag ziet ("sinds HH:mm").
+
+### Stroomgrafiek
+
+De grafiek gebruikt de 5-minutenhistorie van de Toon (`hcb_rrd`, logger `elec_flow`,
+`rra=5min`) over het laatste uur, 6 uur of 24 uur. Na het laatste Toon-punt vult de app het
+live stuk aan met eigen metingen (elke 10 s, zolang de app open is). Het lopende
+5-minutenblok, dat de Toon al met een eindtijd in de toekomst labelt, wordt overgeslagen.
+Zonder Toon-historie toont de grafiek alleen de eigen metingen van het laatste uur.
 
 ## Belangrijk: buiten de deur
 

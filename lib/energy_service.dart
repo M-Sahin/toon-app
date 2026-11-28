@@ -32,10 +32,22 @@ class EnergyService extends ChangeNotifier {
   TodayUsage? today;
   String? error;
 
-  /// Verbruik uit de eigen 5-minutengeschiedenis van de Toon (elec_flow),
-  /// om gaten te vullen toen de app dicht was. Leeg als de Toon dat niet geeft.
+  /// Verbruik uit de 5-minutengeschiedenis van de Toon (elec_flow) over
+  /// [chartRange]: de basis van de grafiek. Leeg als de Toon dat niet geeft.
   List<RrdPoint> toonFlow = const [];
   DateTime? _flowFetched;
+
+  /// Periode van de grafiek (1, 6 of 24 uur).
+  Duration get chartRange => _chartRange;
+  Duration _chartRange = const Duration(hours: 1);
+  set chartRange(Duration r) {
+    if (r == _chartRange) return;
+    _chartRange = r;
+    _flowFetched = null; // direct opnieuw ophalen voor de nieuwe periode
+    notifyListeners();
+    final c = _app.isConfigured ? _app.client : null;
+    if (c != null) _maybeFetchToonFlow(c, DateTime.now()).then((_) => notifyListeners());
+  }
 
   void _onConfigChanged() {
     final host = _app.isConfigured ? '${_app.host}:${_app.port}' : null;
@@ -93,7 +105,7 @@ class EnergyService extends ChangeNotifier {
     _flowFetched = now;
     try {
       toonFlow = await client.getRrd('elec_flow', '5min',
-          from: now.subtract(PowerHistory.window), to: now);
+          from: now.subtract(_chartRange), to: now);
     } catch (_) {
       toonFlow = const [];
     }

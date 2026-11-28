@@ -6,57 +6,71 @@ import 'toon_client.dart';
 
 // "Verbruik vandaag" (gas en stroomafname van het net).
 //
-// 1. Voorkeur: de meterstand om 00:00 uit de uur-historie van de Toon
-//    (hcb_rrd, rra=5yrhours), één keer per dag opgehaald. Vandaag =
-//    huidige meterstand − stand om 00:00.
-// 2. Terugval: de app onthoudt de eerste meterstand die ze op een dag ziet
-//    en rekent vanaf daar ("sinds HH:mm").
+// 1. Voorkeur: de uur-historie van de Toon (hcb_rrd, rra=5yrhours), één keer
+//    per dag opgehaald. Vandaag = huidige meterstand − de vroegste stand van
+//    vandaag: die van 00:00, of (bij een Toon die pas vandaag begon te loggen)
+//    het eerste uurpunt van vandaag — dan "sinds HH:mm".
+// 2. Terugval als de Toon niets geeft: de app onthoudt de eerste meterstand
+//    die ze op een dag ziet ("sinds HH:mm").
 
 // ---------------------------------------------------------------------------
-// 1. Meterstand om middernacht uit de Toon-historie
+// 1. Vroegste meterstand van vandaag uit de Toon-historie
 // ---------------------------------------------------------------------------
 
-/// Meterstand op [midnight] uit uurlijkse historiepunten: het laatste punt op
-/// of vóór middernacht; is dat er niet, dan het eerste punt binnen 90 minuten
-/// erna. Anders null.
-double? valueAtMidnight(List<RrdPoint> points, DateTime midnight) {
+/// Een meterstand met het moment waarop die gold.
+class StartReading {
+  const StartReading(this.value, this.time);
+  final double value;
+  final DateTime time;
+}
+
+/// Vroegste stand van de dag die op [midnight] begint: het laatste punt op of
+/// vóór middernacht (geldt als 00:00), anders het eerste punt van vandaag.
+/// Lege punten (null/NaN) zitten al niet in [points].
+StartReading? dayStart(List<RrdPoint> points, DateTime midnight) {
+  final dayEnd = midnight.add(const Duration(days: 1));
   RrdPoint? before;
-  RrdPoint? after;
+  RrdPoint? first;
   for (final p in points) {
     if (!p.time.isAfter(midnight)) {
       if (before == null || p.time.isAfter(before.time)) before = p;
-    } else if (p.time.difference(midnight) <= const Duration(minutes: 90)) {
-      if (after == null || p.time.isBefore(after.time)) after = p;
+    } else if (p.time.isBefore(dayEnd)) {
+      if (first == null || p.time.isBefore(first.time)) first = p;
     }
   }
-  return (before ?? after)?.value;
+  if (before != null) return StartReading(before.value, midnight);
+  if (first != null) return StartReading(first.value, first.time);
+  return null;
 }
 
-/// Verschil tussen nu en middernacht, alleen als het aannemelijk is
+/// Verschil tussen nu en de beginstand, alleen als het aannemelijk is
 /// (niet negatief, niet boven [max] per dag). Vangt een andere eenheid of
 /// een vervangen meter af.
-double? plausibleDiff(double? now, double? atMidnight, {required double max}) {
-  if (now == null || atMidnight == null) return null;
-  final d = now - atMidnight;
+double? plausibleDiff(double? now, double? start, {required double max}) {
+  if (now == null || start == null) return null;
+  final d = now - start;
   return d >= 0 && d <= max ? d : null;
 }
 
-/// Meterstanden om 00:00 voor één dag (al omgerekend naar m³ / kWh).
-class MidnightReadings {
-  const MidnightReadings({required this.midnight, this.gasM3, this.elecNormalKwh, this.elecLowKwh});
+/// Beginstanden van één dag (al omgerekend naar m³ / kWh).
+class DayStarts {
+  const DayStarts({required this.midnight, this.gas, this.elecNormal, this.elecLow});
   final DateTime midnight;
-  final double? gasM3;
-  final double? elecNormalKwh;
-  final double? elecLowKwh;
+  final StartReading? gas;
+  final StartReading? elecNormal;
+  final StartReading? elecLow;
 
-  static Future<MidnightReadings> fetch(ToonClient client, DateTime midnight, DateTime now) async {
+  bool get complete => gas != null && elecNormal != null && elecLow != null;
+
+  static Future<DayStarts> fetch(ToonClient client, DateTime midnight, DateTime now) async {
     // Iets vóór middernacht beginnen, zodat het punt van 00:00 (of het laatste
     // ervóór) er zeker bij zit.
     final from = midnight.subtract(const Duration(hours: 2));
-    Future<double?> read(String logger) async {
+    Future<StartReading?> read(String logger) async {
       try {
-        final v = valueAtMidnight(await client.getRrd(logger, '5yrhours', from: from, to: now), midnight);
-        return v == null ? null : v / 1000.0; // dm³ → m³, Wh → kWh
+        final r = dayStart(await client.getRrd(logger, '5yrhours', from: from, to: now), midnight);
+        // dm³ → m³, Wh → kWh
+        return r == null ? null : StartReading(r.value / 1000.0, r.time);
       } catch (_) {
         return null;
       }
@@ -65,12 +79,7 @@ class MidnightReadings {
     final gas = read('gas_quantity');
     final nt = read('elec_quantity_nt');
     final lt = read('elec_quantity_lt');
-    return MidnightReadings(
-      midnight: midnight,
-      gasM3: await gas,
-      elecNormalKwh: await nt,
-      elecLowKwh: await lt,
-    );
+    return DayStarts(midnight: midnight, gas: await gas, elecNormal: await nt, elecLow: await lt);
   }
 }
 
@@ -184,8 +193,8 @@ class DayBaselineStore {
 // Samen: wat het scherm toont
 // ---------------------------------------------------------------------------
 
-/// Verbruik vandaag; [since] is middernacht als het uit de Toon-historie komt,
-/// anders het moment waarop de app begon te meten.
+/// Verbruik vandaag, geteld vanaf [since]: middernacht ([fromMidnight]), het
+/// eerste uurpunt van de Toon vandaag, of het moment waarop de app begon te meten.
 class TodayValue {
   const TodayValue(this.value, this.since, {required this.fromMidnight});
   final double? value;
@@ -199,57 +208,59 @@ class TodayUsage {
   final TodayValue elec;
 }
 
-/// Combineert beide bronnen. Eén per scherm; haalt de historie hooguit één
-/// keer per dag op (bij mislukken opnieuw na 5 minuten).
+/// Combineert beide bronnen. Eén voor de hele app; haalt de historie hooguit
+/// één keer per dag op (bij een onvolledig antwoord opnieuw na 5 minuten).
 class TodayUsageService {
   TodayUsageService({DayBaselineStore? store}) : _store = store ?? DayBaselineStore();
 
   final DayBaselineStore _store;
-  MidnightReadings? _midnight;
+  DayStarts? _starts;
   DateTime? _lastAttempt;
 
   Future<TodayUsage> update(ToonClient client, EnergySnapshot s) async {
     final now = s.time;
     final midnight = DateTime(now.year, now.month, now.day);
 
-    final haveToday = _midnight?.midnight == midnight;
-    final complete = haveToday &&
-        _midnight!.gasM3 != null &&
-        _midnight!.elecNormalKwh != null &&
-        _midnight!.elecLowKwh != null;
+    final complete = _starts?.midnight == midnight && _starts!.complete;
     final mayRetry = _lastAttempt == null ||
         _lastAttempt!.isBefore(midnight) ||
         now.difference(_lastAttempt!) > const Duration(minutes: 5);
     if (!complete && mayRetry) {
       _lastAttempt = now;
-      _midnight = await MidnightReadings.fetch(client, midnight, now);
+      _starts = await DayStarts.fetch(client, midnight, now);
     }
 
     final estimate = await _store.update(now: now, gasM3: s.gasM3, elecKwh: s.importKwh);
-    return combineToday(_midnight, s, estimate);
+    return combineToday(_starts, s, estimate);
   }
 }
 
 /// Pure combinatie (los te testen).
-TodayUsage combineToday(MidnightReadings? m, EnergySnapshot s, TodayEstimate estimate) {
+TodayUsage combineToday(DayStarts? starts, EnergySnapshot s, TodayEstimate estimate) {
   final day = DateTime(s.time.year, s.time.month, s.time.day);
-  final mt = m != null && m.midnight == day ? m : null; // alleen standen van vandaag
+  final st = starts != null && starts.midnight == day ? starts : null; // alleen van vandaag
 
-  final gas = mt == null ? null : plausibleDiff(s.gasM3, mt.gasM3, max: 50);
+  TodayValue? gas;
+  final g = st?.gas;
+  if (g != null) {
+    final d = plausibleDiff(s.gasM3, g.value, max: 50);
+    if (d != null) gas = TodayValue(d, g.time, fromMidnight: g.time == day);
+  }
 
-  double? elec;
-  if (mt != null) {
-    final n = plausibleDiff(s.importKwhFor(low: false), mt.elecNormalKwh, max: 150);
-    final l = plausibleDiff(s.importKwhFor(low: true), mt.elecLowKwh, max: 150);
-    if (n != null && l != null) elec = n + l;
+  TodayValue? elec;
+  final n = st?.elecNormal, l = st?.elecLow;
+  if (n != null && l != null) {
+    final dn = plausibleDiff(s.importKwhFor(low: false), n.value, max: 150);
+    final dl = plausibleDiff(s.importKwhFor(low: true), l.value, max: 150);
+    if (dn != null && dl != null) {
+      // Het latere van de twee beginmomenten bepaalt vanaf wanneer het telt.
+      final since = n.time.isAfter(l.time) ? n.time : l.time;
+      elec = TodayValue(dn + dl, since, fromMidnight: since == day);
+    }
   }
 
   return TodayUsage(
-    gas: gas != null
-        ? TodayValue(gas, day, fromMidnight: true)
-        : TodayValue(estimate.gasM3, estimate.since, fromMidnight: false),
-    elec: elec != null
-        ? TodayValue(elec, day, fromMidnight: true)
-        : TodayValue(estimate.elecKwh, estimate.since, fromMidnight: false),
+    gas: gas ?? TodayValue(estimate.gasM3, estimate.since, fromMidnight: false),
+    elec: elec ?? TodayValue(estimate.elecKwh, estimate.since, fromMidnight: false),
   );
 }
