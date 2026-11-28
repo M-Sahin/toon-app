@@ -8,7 +8,7 @@ de HTTP-API van de Toon, zonder cloud of tussenserver.
 | Tab | Functie | API |
 |---|---|---|
 | Verwarming | Kamertemperatuur, brander-status, setpoint ±0,5 °C, standen (Comfort/Thuis/Slapen/Weg), volgende programmawissel | `happ_thermstat` ✅ |
-| Verbruik | Live stroom/teruglevering/gas, meterstanden, live-grafiek van deze sessie, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅ |
+| Verbruik | Stroom nu en gas vandaag in één oogopslag, stroom vandaag, gas laatste uur, live-grafiek stroomverbruik, meterstanden, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅, `happ_pwrusage?action=GetCurrentUsage` ⚠️ |
 | Programma | Weekprogramma aan/uit, terug naar programma, vakantiestand, temperatuur per stand | `changeSchemeState` ✅, `getThermostatStates` ⚠️ |
 | Instellingen | IP/poort, verbindingstest, **API-verkenner** | — |
 
@@ -80,6 +80,14 @@ Na het aanmaken van `ios/`, in `ios/Runner/Info.plist`:
 iOS vraagt bij de eerste verbinding om toestemming voor het lokale netwerk; weiger je
 die, dan krijg je alleen timeouts.
 
+### Verbruik vandaag
+
+"Gas vandaag" en "Stroom vandaag" komen uit de dagtotalen die de Toon zelf bijhoudt
+(`happ_pwrusage?action=GetCurrentUsage`, experimenteel). Geeft jouw Toon die niet, dan
+onthoudt de app de eerste meterstand die ze op een dag ziet en toont ze het verbruik
+**sinds dat tijdstip** (bijv. "sinds 08:12" in plaats van "vanaf 00:00"). Check met de
+preset "Verbruik vandaag (exp.)" in de API-verkenner wat jouw Toon teruggeeft.
+
 ## Belangrijk: buiten de deur
 
 De webserver van een geroote Toon heeft **geen authenticatie**. Iedereen die de poort
@@ -117,6 +125,7 @@ lib/
   main.dart                 app + navigatie
   app_state.dart            IP/poort (shared_preferences) + client
   toon_client.dart          alle API-calls en modellen
+  day_baseline.dart         eigen schatting 'verbruik vandaag' als terugval
   widgets/common.dart       polling-mixin, kaarten, formatting
   screens/
     thermostat_screen.dart

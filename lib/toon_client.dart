@@ -9,6 +9,7 @@
 //
 // Experimenteel (niet geverifieerd, kan per firmware verschillen):
 //   /happ_thermstat?action=getThermostatStates
+//   /happ_pwrusage?action=GetCurrentUsage
 //   /hcb_rrd?action=getRrdData&...
 
 import 'dart:async';
@@ -216,6 +217,41 @@ class EnergySnapshot {
   }
 }
 
+/// Dagtotalen zoals de Toon ze zelf bijhoudt (vanaf middernacht).
+///
+/// EXPERIMENTEEL: komt uit /happ_pwrusage?action=GetCurrentUsage, dat niet
+/// officieel gedocumenteerd is. Stroom staat daar in Wh (normaal + dal),
+/// gas in dm³ (= liter). Controleer de ruwe waarden in de API-verkenner.
+class DayUsage {
+  DayUsage({this.elecKwh, this.gasM3});
+
+  final double? elecKwh;
+  final double? gasM3;
+
+  /// Geeft null als het antwoord geen bruikbare dagtotalen bevat.
+  static DayUsage? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final power = j['powerUsage'];
+    final gas = j['gasUsage'];
+
+    double? elec;
+    if (power is Map) {
+      final normal = parseNum(power['dayUsage']);
+      final low = parseNum(power['dayLowUsage']);
+      if (normal != null || low != null) elec = ((normal ?? 0) + (low ?? 0)) / 1000.0;
+    }
+
+    double? gasM3;
+    if (gas is Map) {
+      final v = parseNum(gas['dayUsage']);
+      if (v != null) gasM3 = v / 1000.0;
+    }
+
+    if (elec == null && gasM3 == null) return null;
+    return DayUsage(elecKwh: elec, gasM3: gasM3);
+  }
+}
+
 class RrdPoint {
   RrdPoint(this.time, this.value);
   final DateTime time;
@@ -345,6 +381,17 @@ class ToonClient {
     });
     devices.sort((a, b) => a.key.compareTo(b.key));
     return EnergySnapshot(devices, DateTime.now());
+  }
+
+  /// EXPERIMENTEEL: dagtotalen stroom en gas. Geeft null als het endpoint
+  /// niet bestaat of geen bruikbaar antwoord geeft; de app valt dan terug
+  /// op een eigen schatting (zie DayBaselineStore).
+  Future<DayUsage?> getDayUsage() async {
+    try {
+      return DayUsage.fromJson(await _getJson('/happ_pwrusage?action=GetCurrentUsage'));
+    } catch (_) {
+      return null;
+    }
   }
 
   /// EXPERIMENTEEL: historie uit de RRD-databases van Toon.

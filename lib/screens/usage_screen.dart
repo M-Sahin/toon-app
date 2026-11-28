@@ -4,6 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../day_baseline.dart';
 import '../toon_client.dart';
 import '../widgets/common.dart';
 
@@ -16,9 +17,12 @@ class UsageScreen extends StatefulWidget {
 
 class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
   EnergySnapshot? _snap;
+  DayUsage? _day; // dagtotalen van de Toon zelf (experimenteel)
+  TodayEstimate? _estimate; // eigen schatting als terugval
   String? _error;
+  final _baseline = DayBaselineStore();
 
-  // Live-samples van deze sessie (max ~1 uur bij 10 s interval).
+  // Live-samples van het stroomverbruik in deze sessie (max ~1 uur bij 10 s).
   final List<(DateTime, double)> _samples = [];
   static const _maxSamples = 360;
 
@@ -31,12 +35,19 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
   @override
   Future<void> poll() async {
     try {
-      final snap = await AppScope.read(context).client.getEnergy();
+      final client = AppScope.read(context).client;
+      final dayFuture = client.getDayUsage(); // gooit nooit, geeft null bij falen
+      final snap = await client.getEnergy();
+      final day = await dayFuture;
+      final estimate = await _baseline.update(
+          now: snap.time, gasM3: snap.gasM3, elecKwh: snap.elecUseKwh);
       if (!mounted) return;
       setState(() {
         _snap = snap;
+        _day = day;
+        _estimate = estimate;
         _error = null;
-        final w = snap.netPowerW;
+        final w = snap.powerUseW;
         if (w != null) {
           _samples.add((snap.time, w));
           if (_samples.length > _maxSamples) _samples.removeAt(0);
@@ -46,6 +57,17 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
       if (!mounted) return;
       setState(() => _error = e.toString());
     }
+  }
+
+  /// Toon-dagtotaal als dat er is, anders de eigen schatting met "sinds HH:mm".
+  ({double? value, String caption}) _today(double? fromToon, double? estimated) {
+    if (fromToon != null) return (value: fromToon, caption: 'vanaf 00:00');
+    final since = _estimate?.since;
+    return (
+      value: estimated,
+      // Eigen meting: geldt pas vanaf de eerste keer dat de app vandaag keek.
+      caption: since == null ? '' : 'sinds ${hhmm(since)}',
+    );
   }
 
   @override
@@ -67,58 +89,157 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
           ),
           if (_error != null) ErrorCard(_error!, onRetry: poll),
           if (s == null && _error == null) const LoadingView(),
-          if (s != null) ...[
-            _NetPowerCard(snapshot: s, samples: _samples),
-            const SectionTitle('Nu'),
-            TileGrid(children: [
-              StatTile(
-                  label: 'Stroomverbruik',
-                  value: fmt(s.powerUseW, digits: 0, unit: ' W'),
-                  icon: Icons.bolt,
-                  color: ec.power),
-              StatTile(
-                  label: 'Teruglevering',
-                  value: fmt(s.powerProdW, digits: 0, unit: ' W'),
-                  icon: Icons.solar_power_outlined,
-                  color: ec.solar),
-              StatTile(
-                  label: 'Gas laatste uur',
-                  value: fmt(s.gasLastHourM3, digits: 3, unit: ' m³'),
-                  icon: Icons.local_fire_department_outlined,
-                  color: ec.gas),
-              if (s.solarW != null)
-                StatTile(
-                    label: 'Zon (meter)',
-                    value: fmt(s.solarW, digits: 0, unit: ' W'),
-                    icon: Icons.wb_sunny_outlined,
-                    color: ec.solar),
-            ]),
-            const SectionTitle('Meterstanden'),
-            Card(
-              child: Column(children: [
-                _MeterRow(
-                    icon: Icons.south_west,
-                    color: ec.power,
-                    label: 'Stroom afgenomen',
-                    value: fmt(s.elecUseKwh, digits: 2, unit: ' kWh')),
-                const Divider(height: 1, indent: 72),
-                _MeterRow(
-                    icon: Icons.north_east,
-                    color: ec.solar,
-                    label: 'Stroom teruggeleverd',
-                    value: fmt(s.elecProdKwh, digits: 2, unit: ' kWh')),
-                const Divider(height: 1, indent: 72),
-                _MeterRow(
-                    icon: Icons.local_fire_department_outlined,
-                    color: ec.gas,
-                    label: 'Gas',
-                    value: fmt(s.gasM3, digits: 3, unit: ' m³')),
-              ]),
-            ),
-            const SizedBox(height: 12),
-            _AllMeters(devices: s.devices),
-          ],
+          if (s != null) ..._content(context, s),
         ],
+      ),
+    );
+  }
+
+  List<Widget> _content(BuildContext context, EnergySnapshot s) {
+    final ec = EnergyColors.of(context);
+    final gasToday = _today(_day?.gasM3, _estimate?.gasM3);
+    final elecToday = _today(_day?.elecKwh, _estimate?.elecKwh);
+    final producing = (s.powerProdW ?? 0) > 0;
+
+    return [
+      // In één oogopslag: stroom nu en gas vandaag.
+      IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: _HeroStat(
+                icon: Icons.bolt,
+                color: ec.power,
+                label: 'Stroom nu',
+                value: fmt(s.powerUseW, digits: 0),
+                unit: 'W',
+                caption: producing ? '${fmt(s.powerProdW, digits: 0, unit: ' W')} terug' : null,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _HeroStat(
+                icon: Icons.local_fire_department,
+                color: ec.gas,
+                label: 'Gas vandaag',
+                value: fmt(gasToday.value, digits: 2),
+                unit: 'm³',
+                caption: gasToday.caption,
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      TileGrid(children: [
+        StatTile(
+          label: 'Stroom vandaag',
+          value: fmt(elecToday.value, digits: 1, unit: ' kWh'),
+          icon: Icons.today,
+          color: ec.power,
+          caption: elecToday.caption,
+        ),
+        StatTile(
+          label: 'Gas laatste uur',
+          value: fmt(s.gasLastHourM3, digits: 3, unit: ' m³'),
+          icon: Icons.schedule,
+          color: ec.gas,
+        ),
+      ]),
+      const SizedBox(height: 12),
+      _PowerChartCard(samples: _samples),
+      const SectionTitle('Meterstanden'),
+      Card(
+        child: Column(children: [
+          _MeterRow(
+              icon: Icons.south_west,
+              color: ec.power,
+              label: 'Stroom afgenomen',
+              value: fmt(s.elecUseKwh, digits: 2, unit: ' kWh')),
+          const Divider(height: 1, indent: 72),
+          _MeterRow(
+              icon: Icons.north_east,
+              color: ec.solar,
+              label: 'Stroom teruggeleverd',
+              value: fmt(s.elecProdKwh, digits: 2, unit: ' kWh')),
+          const Divider(height: 1, indent: 72),
+          _MeterRow(
+              icon: Icons.local_fire_department_outlined,
+              color: ec.gas,
+              label: 'Gas',
+              value: fmt(s.gasM3, digits: 3, unit: ' m³')),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      _AllMeters(devices: s.devices),
+    ];
+  }
+}
+
+/// Groot getal bovenaan het scherm.
+class _HeroStat extends StatelessWidget {
+  const _HeroStat({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.value,
+    required this.unit,
+    this.caption,
+  });
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String value;
+  final String unit;
+  final String? caption;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      color: color.withValues(alpha: 0.12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(icon, size: 20, color: color),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(label,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.titleSmall?.copyWith(
+                        color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text.rich(TextSpan(children: [
+                TextSpan(
+                    text: value,
+                    style: t.displaySmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: color,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    )),
+                TextSpan(
+                    text: ' $unit',
+                    style: t.titleLarge?.copyWith(color: color, fontWeight: FontWeight.w500)),
+              ])),
+            ),
+            if (caption != null && caption!.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(caption!,
+                  maxLines: 2,
+                  style: t.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -147,50 +268,26 @@ class _MeterRow extends StatelessWidget {
   }
 }
 
-/// Grote kaart met het netto vermogen en de live-grafiek van deze sessie.
-class _NetPowerCard extends StatelessWidget {
-  const _NetPowerCard({required this.snapshot, required this.samples});
-  final EnergySnapshot snapshot;
+/// Kaart met de live-grafiek van het stroomverbruik in deze sessie.
+class _PowerChartCard extends StatelessWidget {
+  const _PowerChartCard({required this.samples});
   final List<(DateTime, double)> samples;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
-    final ec = EnergyColors.of(context);
-    final net = snapshot.netPowerW;
-    final producing = (net ?? 0) < 0;
-    final color = producing ? ec.solar : ec.power;
-
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(children: [
-              Icon(producing ? Icons.north_east : Icons.south_west, size: 18, color: color),
-              const SizedBox(width: 6),
-              Text(producing ? 'Netto teruglevering' : 'Netto afname',
-                  style: t.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
-            ]),
-            const SizedBox(height: 4),
-            Text.rich(
-              TextSpan(children: [
-                TextSpan(
-                    text: fmt(net?.abs(), digits: 0),
-                    style: t.displaySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: color,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    )),
-                TextSpan(
-                    text: ' W',
-                    style: t.titleLarge?.copyWith(color: color, fontWeight: FontWeight.w500)),
-              ]),
-            ),
+            Text('Stroomverbruik', style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            Text('Live, sinds je dit scherm opende',
+                style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: 16),
-            SizedBox(height: 180, child: _LiveChart(samples: samples)),
+            SizedBox(height: 170, child: _LiveChart(samples: samples)),
           ],
         ),
       ),

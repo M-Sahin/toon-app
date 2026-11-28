@@ -242,11 +242,15 @@ class StatTile extends StatelessWidget {
     required this.value,
     required this.icon,
     this.color,
+    this.caption,
   });
   final String label;
   final String value;
   final IconData icon;
   final Color? color;
+
+  /// Kleine regel onder de waarde, bijv. "sinds 08:12".
+  final String? caption;
 
   @override
   Widget build(BuildContext context) {
@@ -274,6 +278,11 @@ class StatTile extends StatelessWidget {
                     fontFeatures: const [FontFeature.tabularFigures()],
                   )),
             ),
+            if (caption != null)
+              Text(caption!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
           ],
         ),
       ),
