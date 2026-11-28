@@ -89,3 +89,26 @@ List<List<(DateTime, double)>> splitAtGaps(List<(DateTime, double)> samples,
   }
   return parts;
 }
+
+/// Vult gaten in de eigen metingen ([own], elke 10 s) met de 5-minutenpunten
+/// van de Toon ([toon]). Een Toon-punt telt alleen mee als de app rond dat
+/// moment (± [margin]) zelf niet mat. Alles binnen het laatste uur, gesorteerd.
+List<(DateTime, double)> mergeWithToon(
+  List<(DateTime, double)> own,
+  List<(DateTime, double)> toon,
+  DateTime now, {
+  Duration margin = const Duration(minutes: 2),
+}) {
+  final cutoff = now.subtract(PowerHistory.window);
+  final parts = splitAtGaps(own);
+  bool covered(DateTime t) => parts.any((p) =>
+      !t.isBefore(p.first.$1.subtract(margin)) && !t.isAfter(p.last.$1.add(margin)));
+
+  final merged = [
+    for (final s in own)
+      if (!s.$1.isBefore(cutoff)) s,
+    for (final s in toon)
+      if (!s.$1.isBefore(cutoff) && !s.$1.isAfter(now) && !covered(s.$1)) s,
+  ]..sort((a, b) => a.$1.compareTo(b.$1));
+  return merged;
+}

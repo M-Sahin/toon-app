@@ -36,6 +36,12 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
     'Gas vandaag (exp.)': () => _todayRrd('gas_quantity'),
     'Stroom vandaag normaal (exp.)': () => _todayRrd('elec_quantity_nt'),
     'Stroom vandaag dal (exp.)': () => _todayRrd('elec_quantity_lt'),
+    'Stroom laatste uur (exp.)': () {
+      final now = DateTime.now();
+      final from = now.subtract(const Duration(hours: 1));
+      return '/hcb_rrd?action=getRrdData&loggerName=elec_flow&rra=5min&readableTime=0&nullForNaN=1'
+          '&from=${from.millisecondsSinceEpoch ~/ 1000}&to=${now.millisecondsSinceEpoch ~/ 1000}';
+    },
     'Huidig verbruik (exp.)': () => '/happ_pwrusage?action=GetCurrentUsage',
     'Gas per dag (exp.)': () =>
         '/hcb_rrd?action=getRrdData&loggerName=gas_quantity&rra=10yrdays&readableTime=1&nullForNaN=1',

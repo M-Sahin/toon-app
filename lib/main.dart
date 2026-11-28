@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_state.dart';
+import 'energy_service.dart';
 import 'screens/program_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/thermostat_screen.dart';
@@ -9,7 +10,11 @@ import 'screens/usage_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final state = await AppState.load();
-  runApp(AppScope(state: state, child: const ToonApp()));
+  final energy = EnergyService(state);
+  runApp(AppScope(
+    state: state,
+    child: EnergyScope(service: energy, child: const ToonApp()),
+  ));
 }
 
 class ToonApp extends StatelessWidget {

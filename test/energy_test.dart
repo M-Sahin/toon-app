@@ -208,4 +208,26 @@ void main() {
       expect(splitAtGaps([]), isEmpty);
     });
   });
+
+  group('mergeWithToon', () {
+    final now = DateTime(2026, 11, 28, 18, 24);
+    (DateTime, double) at(int min, double w) => (now.add(Duration(minutes: min)), w);
+
+    test('vult het gat toen de app dicht was, niet waar de app zelf mat', () {
+      final own = [at(-43, 1500), at(-42, 1400), at(-1, 1100), at(0, 1086)];
+      final toon = [for (var m = -55; m <= 0; m += 5) at(m, 900)];
+      final merged = mergeWithToon(own, toon, now);
+      final toonTimes = merged.where((e) => e.$2 == 900).map((e) => now.difference(e.$1).inMinutes);
+      // -55 en -50: vóór de eerste eigen meting. -45 en -40 liggen binnen 2 min
+      // van de eigen metingen op -43/-42, 0 binnen 2 min van -1/0.
+      // -35 … -5 vullen het gat.
+      expect(toonTimes, [55, 50, 35, 30, 25, 20, 15, 10, 5]);
+      expect(merged.where((e) => e.$2 != 900).length, 4);
+    });
+
+    test('zonder Toon-punten: alleen eigen metingen binnen het uur', () {
+      final merged = mergeWithToon([at(-70, 1), at(-30, 2), at(0, 3)], [], now);
+      expect(merged.map((e) => e.$2), [2, 3]);
+    });
+  });
 }

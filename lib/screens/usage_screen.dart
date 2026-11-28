@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
-import '../app_state.dart';
+import '../energy_service.dart';
 import '../power_history.dart';
 import '../today_usage.dart';
 import '../toon_client.dart';
@@ -16,52 +16,9 @@ class UsageScreen extends StatefulWidget {
   State<UsageScreen> createState() => _UsageScreenState();
 }
 
-class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
-  // Gedeeld over schermwissels heen: bij terugkomen staat alles er meteen.
-  static EnergySnapshot? _lastSnap;
-  static TodayUsage? _lastToday;
-  static final _todayService = TodayUsageService();
-  final _history = PowerHistory.instance;
-
-  EnergySnapshot? _snap = _lastSnap;
-  TodayUsage? _today = _lastToday;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _history.load(AppScope.read(context).host).then((_) {
-      if (mounted) setState(() {});
-    });
-    startPolling();
-  }
-
-  @override
-  Future<void> poll() async {
-    try {
-      final state = AppScope.read(context);
-      final client = state.client;
-      final snap = await client.getEnergy();
-      final today = await _todayService.update(client, snap);
-      final w = snap.houseW;
-      if (w != null) {
-        await _history.load(state.host);
-        await _history.add(snap.time, w);
-      }
-      _lastSnap = snap;
-      _lastToday = today;
-      if (!mounted) return;
-      setState(() {
-        _snap = snap;
-        _today = today;
-        _error = null;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
-    }
-  }
-
+class _UsageScreenState extends State<UsageScreen> {
+  // Metingen lopen in EnergyService (app-breed, ook op andere tabbladen);
+  // dit scherm toont alleen wat daar binnenkomt.
   static String _caption(TodayValue? v, {String prefix = ''}) {
     if (v == null) return '';
     if (v.fromMidnight) return '${prefix}vanaf 00:00';
@@ -72,35 +29,40 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final s = _snap;
+    final energy = EnergyScope.of(context);
+    final s = energy.snapshot;
+    final error = energy.error;
     final ec = EnergyColors.of(context);
 
     return RefreshIndicator(
-      onRefresh: poll,
+      onRefresh: energy.poll,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           ScreenHeader(
             'Verbruik',
-            subtitle: s == null
-                ? null
-                : 'Bijgewerkt om ${hhmm(s.time, seconds: true)}',
-            trailing: _error == null && s != null
+            subtitle: s == null ? null : 'Bijgewerkt om ${hhmm(s.time, seconds: true)}',
+            trailing: error == null && s != null
                 ? StatusPill(label: 'Live', color: ec.ok)
                 : null,
           ),
-          if (_error != null) ErrorCard(_error!, onRetry: poll),
-          if (s == null && _error == null) const LoadingView(),
-          if (s != null) ..._content(context, s),
+          if (error != null) ErrorCard(error, onRetry: energy.poll),
+          if (s == null && error == null) const LoadingView(),
+          if (s != null) ..._content(context, s, energy),
         ],
       ),
     );
   }
 
-  List<Widget> _content(BuildContext context, EnergySnapshot s) {
+  List<Widget> _content(BuildContext context, EnergySnapshot s, EnergyService energy) {
     final ec = EnergyColors.of(context);
-    final gasToday = _today?.gas;
-    final elecToday = _today?.elec;
+    final gasToday = energy.today?.gas;
+    final elecToday = energy.today?.elec;
+    final samples = mergeWithToon(
+      energy.history.samples,
+      [for (final p in energy.toonFlow) (p.time, p.value)],
+      s.time,
+    );
     final extra = [
       if (s.solarW != null) 'zon ${fmt(s.solarW, digits: 0, unit: ' W')}',
       if ((s.exportW ?? 0) > 0)
@@ -154,7 +116,7 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
         ),
       ]),
       const SizedBox(height: 12),
-      _PowerChartCard(samples: _history.samples),
+      _PowerChartCard(samples: samples, withToonData: energy.toonFlow.isNotEmpty),
       const SectionTitle('Meterstanden'),
       Card(
         child: Column(children: [
@@ -281,13 +243,19 @@ class _MeterRow extends StatelessWidget {
 
 /// Kaart met de live-grafiek van het stroomverbruik in deze sessie.
 class _PowerChartCard extends StatelessWidget {
-  const _PowerChartCard({required this.samples});
+  const _PowerChartCard({required this.samples, required this.withToonData});
   final List<(DateTime, double)> samples;
+
+  /// Gaten zijn gevuld met 5-minutenpunten van de Toon.
+  final bool withToonData;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
+    // Met Toon-punten (elke 5 min) mag er meer tussen twee punten zitten.
+    final maxGap = withToonData ? const Duration(minutes: 8) : const Duration(seconds: 45);
+    final hasGaps = splitAtGaps(samples, maxGap: maxGap).length > 1;
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
@@ -296,10 +264,19 @@ class _PowerChartCard extends StatelessWidget {
           children: [
             Text('Stroomverbruik',
                 style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-            Text('Laatste uur, elke 10 seconden bijgewerkt',
+            Text(
+                hasGaps
+                    ? 'Laatste uur · gearceerd: app was dicht'
+                    : 'Laatste uur, elke 10 seconden bijgewerkt',
                 style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: 16),
-            SizedBox(height: 170, child: _LiveChart(samples: samples)),
+            SizedBox(
+              height: 170,
+              child: _LiveChart(
+                samples: samples,
+                maxGap: maxGap,
+              ),
+            ),
           ],
         ),
       ),
@@ -322,8 +299,9 @@ double _niceStep(double range, {int target = 4}) {
 const _timeSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
 class _LiveChart extends StatelessWidget {
-  const _LiveChart({required this.samples});
+  const _LiveChart({required this.samples, required this.maxGap});
   final List<(DateTime, double)> samples;
+  final Duration maxGap;
 
   @override
   Widget build(BuildContext context) {
@@ -348,15 +326,20 @@ class _LiveChart extends StatelessWidget {
     // van het interval, zo vallen ze op ronde kloktijden (14:05:00, 14:05:30…).
     final first = samples.first.$1;
     final t0 = DateTime(first.year, first.month, first.day);
-    // Onderbreking in de lijn waar de app een tijd dicht was.
+    // Onderbreking in de lijn waar geen metingen zijn.
+    final parts = splitAtGaps(samples, maxGap: maxGap);
     final spots = <FlSpot>[
-      for (final part in splitAtGaps(samples)) ...[
+      for (final part in parts) ...[
         for (final (time, w) in part)
           FlSpot(time.difference(t0).inMilliseconds / 1000.0, w),
         FlSpot.nullSpot,
       ],
     ]..removeLast();
     final real = spots.where((s) => !s.isNull()).toList();
+    final isolated = {
+      for (final p in parts)
+        if (p.length == 1) p.single.$1.difference(t0).inMilliseconds / 1000.0,
+    };
     final span = real.last.x - real.first.x;
     final xStep = _timeSteps
         .firstWhere((s) => span / s <= 4, orElse: () => _timeSteps.last)
@@ -388,6 +371,15 @@ class _LiveChart extends StatelessWidget {
         minY: minY,
         maxY: maxY,
         clipData: const FlClipData.all(),
+        // Gearceerde stukken waar geen metingen zijn (app was dicht).
+        rangeAnnotations: RangeAnnotations(verticalRangeAnnotations: [
+          for (var i = 1; i < parts.length; i++)
+            VerticalRangeAnnotation(
+              x1: parts[i - 1].last.$1.difference(t0).inMilliseconds / 1000.0,
+              x2: parts[i].first.$1.difference(t0).inMilliseconds / 1000.0,
+              color: cs.onSurface.withValues(alpha: 0.06),
+            ),
+        ]),
         gridData: FlGridData(
           show: true,
           drawVerticalLine: false,
@@ -460,7 +452,11 @@ class _LiveChart extends StatelessWidget {
             preventCurveOverShooting: true,
             barWidth: 2.5,
             color: line,
-            dotData: const FlDotData(show: false),
+            // Losse punten (geen lijn mogelijk) als stip tonen.
+            dotData: FlDotData(
+              show: isolated.isNotEmpty,
+              checkToShowDot: (spot, _) => isolated.contains(spot.x),
+            ),
             // Afname (boven 0) in stroomkleur, teruglevering (onder 0) in groen.
             belowBarData: BarAreaData(
               show: true,
