@@ -8,7 +8,7 @@ de HTTP-API van de Toon, zonder cloud of tussenserver.
 | Tab | Functie | API |
 |---|---|---|
 | Verwarming | Kamertemperatuur, brander-status, setpoint ±0,5 °C, standen (Comfort/Thuis/Slapen/Weg), volgende programmawissel | `happ_thermstat` ✅ |
-| Verbruik | Stroom nu en gas vandaag in één oogopslag, stroom vandaag, gas laatste uur, live-grafiek stroomverbruik, meterstanden, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅, `happ_pwrusage?action=GetCurrentUsage` ⚠️ |
+| Verbruik | Stroom nu en gas vandaag in één oogopslag, stroom vandaag, gas laatste uur, live-grafiek stroomverbruik, meterstanden, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅, `hcb_rrd` (uur-historie) ⚠️ |
 | Programma | Weekprogramma aan/uit, terug naar programma, vakantiestand, temperatuur per stand | `changeSchemeState` ✅, `getThermostatStates` ⚠️ |
 | Instellingen | IP/poort, verbindingstest, **API-verkenner** | — |
 
@@ -80,13 +80,33 @@ Na het aanmaken van `ios/`, in `ios/Runner/Info.plist`:
 iOS vraagt bij de eerste verbinding om toestemming voor het lokale netwerk; weiger je
 die, dan krijg je alleen timeouts.
 
+### Meterkanalen
+
+Op nieuwere firmware heten de kanalen van de slimme meter `HAE_METER_v<n>_<kanaal>`:
+
+| Kanaal | Betekenis |
+|---|---|
+| `_1` | gas |
+| `_2` | stroom via analoge/optische sensor (NaN bij een P1-aansluiting) |
+| `_3` | opbrengst zonnepanelen, als die op de Toon zijn aangesloten |
+| `_4` / `_6` | afname van het net, normaal- / daltarief |
+| `_5` / `_7` | teruglevering aan het net, normaal- / daltarief |
+
+Bevestigd met een waterkokertest (verbruik stijgt op `_6` in het weekend, daltarief) en
+gelijk aan de indeling in de app van
+[Inversion-NL/Toon-Android](https://github.com/Inversion-NL/Toon-Android).
+
+**Stroom nu** is wat je van het net afneemt. Zijn je zonnepanelen op de Toon aangesloten
+(kanaal `_3`), dan is het je verbruik in huis: afname + opwek − teruglevering.
+
 ### Verbruik vandaag
 
-"Gas vandaag" en "Stroom vandaag" komen uit de dagtotalen die de Toon zelf bijhoudt
-(`happ_pwrusage?action=GetCurrentUsage`, experimenteel). Geeft jouw Toon die niet, dan
-onthoudt de app de eerste meterstand die ze op een dag ziet en toont ze het verbruik
-**sinds dat tijdstip** (bijv. "sinds 08:12" in plaats van "vanaf 00:00"). Check met de
-preset "Verbruik vandaag (exp.)" in de API-verkenner wat jouw Toon teruggeeft.
+"Gas vandaag" en "Stroom vandaag" (afname van het net) zijn de huidige meterstand min de
+stand om 00:00. Die laatste komt uit de uur-historie van de Toon
+(`hcb_rrd`, loggers `gas_quantity`, `elec_quantity_nt` en `elec_quantity_lt`) en wordt één
+keer per dag opgehaald. Lukt dat niet, dan onthoudt de app de eerste meterstand die ze op
+een dag ziet en toont ze het verbruik **sinds dat tijdstip** (bijv. "sinds 08:12" in plaats
+van "vanaf 00:00").
 
 ## Belangrijk: buiten de deur
 
@@ -125,7 +145,7 @@ lib/
   main.dart                 app + navigatie
   app_state.dart            IP/poort (shared_preferences) + client
   toon_client.dart          alle API-calls en modellen
-  day_baseline.dart         eigen schatting 'verbruik vandaag' als terugval
+  today_usage.dart          verbruik vandaag (Toon-historie + eigen terugval)
   widgets/common.dart       polling-mixin, kaarten, formatting
   screens/
     thermostat_screen.dart

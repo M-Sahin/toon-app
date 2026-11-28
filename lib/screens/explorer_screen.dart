@@ -25,7 +25,7 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
     'Thermostaat': '/happ_thermstat?action=getThermostatInfo',
     'Standen (exp.)': '/happ_thermstat?action=getThermostatStates',
     'Meters': '/hdrv_zwave?action=getDevices.json',
-    'Verbruik vandaag (exp.)': '/happ_pwrusage?action=GetCurrentUsage',
+    'Huidig verbruik (exp.)': '/happ_pwrusage?action=GetCurrentUsage',
     'Gas per dag (exp.)':
         '/hcb_rrd?action=getRrdData&loggerName=gas_quantity&rra=10yrdays&readableTime=1&nullForNaN=1',
     'Stroom per dag (exp.)':

@@ -4,7 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
-import '../day_baseline.dart';
+import '../today_usage.dart';
 import '../toon_client.dart';
 import '../widgets/common.dart';
 
@@ -17,10 +17,9 @@ class UsageScreen extends StatefulWidget {
 
 class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
   EnergySnapshot? _snap;
-  DayUsage? _day; // dagtotalen van de Toon zelf (experimenteel)
-  TodayEstimate? _estimate; // eigen schatting als terugval
+  TodayUsage? _today;
   String? _error;
-  final _baseline = DayBaselineStore();
+  final _todayService = TodayUsageService();
 
   // Live-samples van het stroomverbruik in deze sessie (max ~1 uur bij 10 s).
   final List<(DateTime, double)> _samples = [];
@@ -36,18 +35,14 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
   Future<void> poll() async {
     try {
       final client = AppScope.read(context).client;
-      final dayFuture = client.getDayUsage(); // gooit nooit, geeft null bij falen
       final snap = await client.getEnergy();
-      final day = await dayFuture;
-      final estimate = await _baseline.update(
-          now: snap.time, gasM3: snap.gasM3, elecKwh: snap.elecUseKwh);
+      final today = await _todayService.update(client, snap);
       if (!mounted) return;
       setState(() {
         _snap = snap;
-        _day = day;
-        _estimate = estimate;
+        _today = today;
         _error = null;
-        final w = snap.powerUseW;
+        final w = snap.houseW;
         if (w != null) {
           _samples.add((snap.time, w));
           if (_samples.length > _maxSamples) _samples.removeAt(0);
@@ -59,15 +54,12 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
     }
   }
 
-  /// Toon-dagtotaal als dat er is, anders de eigen schatting met "sinds HH:mm".
-  ({double? value, String caption}) _today(double? fromToon, double? estimated) {
-    if (fromToon != null) return (value: fromToon, caption: 'vanaf 00:00');
-    final since = _estimate?.since;
-    return (
-      value: estimated,
-      // Eigen meting: geldt pas vanaf de eerste keer dat de app vandaag keek.
-      caption: since == null ? '' : 'sinds ${hhmm(since)}',
-    );
+  static String _caption(TodayValue? v, {String prefix = ''}) {
+    if (v == null) return '';
+    if (v.fromMidnight) return '${prefix}vanaf 00:00';
+    final since = v.since;
+    // Eigen meting: geldt pas vanaf de eerste keer dat de app vandaag keek.
+    return since == null ? '' : '${prefix}sinds ${hhmm(since)}';
   }
 
   @override
@@ -82,7 +74,9 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
         children: [
           ScreenHeader(
             'Verbruik',
-            subtitle: s == null ? null : 'Bijgewerkt om ${hhmm(s.time, seconds: true)}',
+            subtitle: s == null
+                ? null
+                : 'Bijgewerkt om ${hhmm(s.time, seconds: true)}',
             trailing: _error == null && s != null
                 ? StatusPill(label: 'Live', color: ec.ok)
                 : null,
@@ -97,9 +91,13 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
 
   List<Widget> _content(BuildContext context, EnergySnapshot s) {
     final ec = EnergyColors.of(context);
-    final gasToday = _today(_day?.gasM3, _estimate?.gasM3);
-    final elecToday = _today(_day?.elecKwh, _estimate?.elecKwh);
-    final producing = (s.powerProdW ?? 0) > 0;
+    final gasToday = _today?.gas;
+    final elecToday = _today?.elec;
+    final extra = [
+      if (s.solarW != null) 'zon ${fmt(s.solarW, digits: 0, unit: ' W')}',
+      if ((s.exportW ?? 0) > 0)
+        '${fmt(s.exportW, digits: 0, unit: ' W')} terug',
+    ].join(' · ');
 
     return [
       // In één oogopslag: stroom nu en gas vandaag.
@@ -112,9 +110,9 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
                 icon: Icons.bolt,
                 color: ec.power,
                 label: 'Stroom nu',
-                value: fmt(s.powerUseW, digits: 0),
+                value: fmt(s.houseW, digits: 0),
                 unit: 'W',
-                caption: producing ? '${fmt(s.powerProdW, digits: 0, unit: ' W')} terug' : null,
+                caption: extra.isEmpty ? null : extra,
               ),
             ),
             const SizedBox(width: 12),
@@ -123,9 +121,9 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
                 icon: Icons.local_fire_department,
                 color: ec.gas,
                 label: 'Gas vandaag',
-                value: fmt(gasToday.value, digits: 2),
+                value: fmt(gasToday?.value, digits: 2),
                 unit: 'm³',
-                caption: gasToday.caption,
+                caption: _caption(gasToday),
               ),
             ),
           ],
@@ -135,10 +133,10 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
       TileGrid(children: [
         StatTile(
           label: 'Stroom vandaag',
-          value: fmt(elecToday.value, digits: 1, unit: ' kWh'),
+          value: fmt(elecToday?.value, digits: 1, unit: ' kWh'),
           icon: Icons.today,
           color: ec.power,
-          caption: elecToday.caption,
+          caption: _caption(elecToday, prefix: 'van net · '),
         ),
         StatTile(
           label: 'Gas laatste uur',
@@ -156,13 +154,13 @@ class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
               icon: Icons.south_west,
               color: ec.power,
               label: 'Stroom afgenomen',
-              value: fmt(s.elecUseKwh, digits: 2, unit: ' kWh')),
+              value: fmt(s.importKwh, digits: 2, unit: ' kWh')),
           const Divider(height: 1, indent: 72),
           _MeterRow(
               icon: Icons.north_east,
               color: ec.solar,
               label: 'Stroom teruggeleverd',
-              value: fmt(s.elecProdKwh, digits: 2, unit: ' kWh')),
+              value: fmt(s.exportKwh, digits: 2, unit: ' kWh')),
           const Divider(height: 1, indent: 72),
           _MeterRow(
               icon: Icons.local_fire_department_outlined,
@@ -212,7 +210,8 @@ class _HeroStat extends StatelessWidget {
                 child: Text(label,
                     overflow: TextOverflow.ellipsis,
                     style: t.titleSmall?.copyWith(
-                        color: cs.onSurfaceVariant, fontWeight: FontWeight.w600)),
+                        color: cs.onSurfaceVariant,
+                        fontWeight: FontWeight.w600)),
               ),
             ]),
             const SizedBox(height: 10),
@@ -229,7 +228,8 @@ class _HeroStat extends StatelessWidget {
                     )),
                 TextSpan(
                     text: ' $unit',
-                    style: t.titleLarge?.copyWith(color: color, fontWeight: FontWeight.w500)),
+                    style: t.titleLarge
+                        ?.copyWith(color: color, fontWeight: FontWeight.w500)),
               ])),
             ),
             if (caption != null && caption!.isNotEmpty) ...[
@@ -247,7 +247,10 @@ class _HeroStat extends StatelessWidget {
 
 class _MeterRow extends StatelessWidget {
   const _MeterRow(
-      {required this.icon, required this.color, required this.label, required this.value});
+      {required this.icon,
+      required this.color,
+      required this.label,
+      required this.value});
   final IconData icon;
   final Color color;
   final String label;
@@ -283,7 +286,8 @@ class _PowerChartCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Stroomverbruik', style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            Text('Stroomverbruik',
+                style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
             Text('Live, sinds je dit scherm opende',
                 style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: 16),
@@ -323,7 +327,9 @@ class _LiveChart extends StatelessWidget {
       return Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(
-              width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2)),
           const SizedBox(height: 12),
           Text('Grafiek vult zich elke 10 seconden…', style: labelStyle),
         ]),
@@ -354,7 +360,9 @@ class _LiveChart extends StatelessWidget {
     if (maxY == minY) maxY = minY + yStep;
 
     String yLabel(double v) {
-      if (v.abs() >= 1000) return '${fmt(v / 1000, digits: v % 1000 == 0 ? 0 : 1)}k';
+      if (v.abs() >= 1000) {
+        return '${fmt(v / 1000, digits: v % 1000 == 0 ? 0 : 1)}k';
+      }
       return fmt(v, digits: 0);
     }
 
@@ -372,15 +380,18 @@ class _LiveChart extends StatelessWidget {
           drawVerticalLine: false,
           horizontalInterval: yStep,
           getDrawingHorizontalLine: (v) => FlLine(
-            color: v == 0 ? cs.outline : cs.outlineVariant.withValues(alpha: 0.6),
+            color:
+                v == 0 ? cs.outline : cs.outlineVariant.withValues(alpha: 0.6),
             strokeWidth: v == 0 ? 1.2 : 1,
             dashArray: v == 0 ? null : [4, 4],
           ),
         ),
         borderData: FlBorderData(show: false),
         titlesData: FlTitlesData(
-          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-          rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          topTitles:
+              const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          rightTitles:
+              const AxisTitles(sideTitles: SideTitles(showTitles: false)),
           bottomTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
@@ -389,16 +400,18 @@ class _LiveChart extends StatelessWidget {
               // Alleen labels op ronde tijden, niet op de randen van de data.
               minIncluded: false,
               maxIncluded: false,
-              getTitlesWidget: (v, meta) => SideTitleWidget(
-                meta: meta,
-                // Houdt het eerste label binnen de kaart.
-                fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
-                child: Text(
-                  hhmm(t0.add(Duration(milliseconds: (v * 1000).round())),
-                      seconds: showSeconds),
-                  style: labelStyle,
-                ),
-              ),
+              // Labels vlak bij de rand weglaten: verschuiven laat ze overlappen.
+              getTitlesWidget: (v, meta) => (v - meta.min < xStep * 0.35 ||
+                      meta.max - v < xStep * 0.35)
+                  ? const SizedBox.shrink()
+                  : SideTitleWidget(
+                      meta: meta,
+                      child: Text(
+                        hhmm(t0.add(Duration(milliseconds: (v * 1000).round())),
+                            seconds: showSeconds),
+                        style: labelStyle,
+                      ),
+                    ),
             ),
           ),
           leftTitles: AxisTitles(
@@ -421,7 +434,8 @@ class _LiveChart extends StatelessWidget {
                 LineTooltipItem(
                   '${hhmm(t0.add(Duration(milliseconds: (s.x * 1000).round())), seconds: true)}\n'
                   '${fmt(s.y, digits: 0, unit: ' W')}',
-                  TextStyle(color: cs.onInverseSurface, fontWeight: FontWeight.w600),
+                  TextStyle(
+                      color: cs.onInverseSurface, fontWeight: FontWeight.w600),
                 ),
             ],
           ),
@@ -442,7 +456,10 @@ class _LiveChart extends StatelessWidget {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [line.withValues(alpha: 0.30), line.withValues(alpha: 0.02)],
+                colors: [
+                  line.withValues(alpha: 0.30),
+                  line.withValues(alpha: 0.02)
+                ],
               ),
             ),
             aboveBarData: BarAreaData(
@@ -488,8 +505,10 @@ class _AllMeters extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('${d.key} · ${d.type}',
-                      style: monoStyle.copyWith(fontWeight: FontWeight.w500, fontSize: 13)),
-                  for (final e in d.raw.entries.where((e) => e.key.startsWith('Current')))
+                      style: monoStyle.copyWith(
+                          fontWeight: FontWeight.w500, fontSize: 13)),
+                  for (final e in d.raw.entries
+                      .where((e) => e.key.startsWith('Current')))
                     Text('${e.key}: ${e.value}',
                         style: monoStyle.copyWith(color: cs.onSurfaceVariant)),
                 ],

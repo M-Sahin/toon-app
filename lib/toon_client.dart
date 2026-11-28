@@ -9,8 +9,8 @@
 //
 // Experimenteel (niet geverifieerd, kan per firmware verschillen):
 //   /happ_thermstat?action=getThermostatStates
-//   /happ_pwrusage?action=GetCurrentUsage
-//   /hcb_rrd?action=getRrdData&...
+//   /hcb_rrd?action=getRrdData&loggerName=gas_quantity|elec_quantity_nt|elec_quantity_lt
+//     (uur-historie; ook gebruikt door de Toon-Android-app van Inversion-NL)
 
 import 'dart:async';
 import 'dart:convert';
@@ -129,6 +129,21 @@ class ThermostatInfo {
 }
 
 /// Eén meter uit hdrv_zwave?action=getDevices.json.
+///
+/// Op nieuwere firmware heten de kanalen HAE_METER_v<n>_<kanaal>. Kanaalindeling
+/// (bevestigd met een waterkokertest op een echte Toon; zelfde indeling als
+/// de Toon-Android-app van Inversion-NL):
+///
+///   _1 gas
+///   _2 stroom via analoge/optische sensor (NaN bij een P1-aansluiting)
+///   _3 opbrengst zonnepanelen ("zon op Toon"), als die is aangesloten
+///   _4 afname van het net, normaal tarief
+///   _5 teruglevering aan het net, normaal tarief
+///   _6 afname van het net, daltarief
+///   _7 teruglevering aan het net, daltarief
+///
+/// Oudere firmware gebruikt namen als elec_delivered_nt / elec_received_lt
+/// (delivered = afname, received = teruglevering) en elec_solar.
 class MeterDevice {
   MeterDevice({
     required this.key,
@@ -159,26 +174,20 @@ class MeterDevice {
     return v == null ? null : v / 1000.0;
   }
 
-  static const _gasTypes = {
-    'gas',
-    'HAE_METER_v2_1',
-    'HAE_METER_v3_1',
-    'HAE_METER_v4_1',
-  };
-  static const _solarTypes = {'elec_solar', 'HAE_METER_v3_3', 'HAE_METER_v4_3'};
+  static final _hae = RegExp(r'^HAE_METER_v\d+_(\d+)$');
 
-  bool get isGas => _gasTypes.contains(type) || raw.containsKey('CurrentGasQuantity');
-  bool get isSolar => _solarTypes.contains(type);
+  /// Kanaalnummer bij HAE_METER-types, anders null.
+  int? get channel {
+    final m = _hae.firstMatch(type);
+    return m == null ? null : int.parse(m[1]!);
+  }
 
-  // Op oudere firmware heten P1-kanalen expliciet elec_delivered_* /
-  // elec_received_*. Op nieuwere firmware zijn het HAE_METER_vX_N-types;
-  // de nummering hieronder is een aanname — controleer in 'Alle meters'.
-  bool get isDelivered =>
-      type.contains('delivered') ||
-      RegExp(r'^HAE_METER_v[34]_[45]$').hasMatch(type);
-  bool get isReceived =>
-      type.contains('received') ||
-      RegExp(r'^HAE_METER_v[34]_[67]$').hasMatch(type);
+  bool get isGas => channel == 1 || type == 'gas' || raw.containsKey('CurrentGasQuantity');
+  bool get isAnalog => channel == 2;
+  bool get isSolar => channel == 3 || type == 'elec_solar';
+  bool get isImport => channel == 4 || channel == 6 || type.startsWith('elec_delivered');
+  bool get isExport => channel == 5 || channel == 7 || type.startsWith('elec_received');
+  bool get isLowTariff => channel == 6 || channel == 7 || type.endsWith('_lt');
 }
 
 class EnergySnapshot {
@@ -187,17 +196,41 @@ class EnergySnapshot {
   final List<MeterDevice> devices;
   final DateTime time;
 
-  double? _sum(Iterable<double?> xs) {
+  static double? _sum(Iterable<double?> xs) {
     final vals = xs.whereType<double>().toList();
     if (vals.isEmpty) return null;
     return vals.fold<double>(0, (a, b) => a + b);
   }
 
-  double? get powerUseW => _sum(devices.where((d) => d.isDelivered).map((d) => d.elecFlowW));
-  double? get powerProdW => _sum(devices.where((d) => d.isReceived).map((d) => d.elecFlowW));
-  double? get solarW => _sum(devices.where((d) => d.isSolar).map((d) => d.elecFlowW));
-  double? get elecUseKwh => _sum(devices.where((d) => d.isDelivered).map((d) => d.elecKwh));
-  double? get elecProdKwh => _sum(devices.where((d) => d.isReceived).map((d) => d.elecKwh));
+  Iterable<MeterDevice> _where(bool Function(MeterDevice) f) => devices.where(f);
+
+  /// Wat je nu van het net afneemt (W). Zonder P1-kanalen: de analoge sensor.
+  double? get importW =>
+      _sum(_where((d) => d.isImport).map((d) => d.elecFlowW)) ??
+      _sum(_where((d) => d.isAnalog).map((d) => d.elecFlowW));
+
+  /// Wat je nu aan het net teruglevert (W).
+  double? get exportW => _sum(_where((d) => d.isExport).map((d) => d.elecFlowW));
+
+  /// Wat je zonnepanelen nu opwekken (W), alleen als die op de Toon zijn aangesloten.
+  double? get solarW => _sum(_where((d) => d.isSolar).map((d) => d.elecFlowW));
+
+  /// Verbruik in huis (W). Met zonnepanelen op de Toon: afname + opwek −
+  /// teruglevering. Anders weten we alleen de afname van het net.
+  double? get houseW {
+    final i = importW, s = solarW;
+    if (s == null) return i;
+    final v = (i ?? 0) + s - (exportW ?? 0);
+    return v < 0 ? 0 : v;
+  }
+
+  /// Totale meterstanden (kWh).
+  double? get importKwh => _sum(_where((d) => d.isImport).map((d) => d.elecKwh));
+  double? get exportKwh => _sum(_where((d) => d.isExport).map((d) => d.elecKwh));
+
+  /// Meterstand afname per tarief (kWh), voor 'stroom vandaag'.
+  double? importKwhFor({required bool low}) =>
+      _sum(_where((d) => d.isImport && d.isLowTariff == low).map((d) => d.elecKwh));
 
   MeterDevice? get _gas {
     for (final d in devices) {
@@ -208,48 +241,6 @@ class EnergySnapshot {
 
   double? get gasM3 => _gas?.gasM3;
   double? get gasLastHourM3 => _gas?.gasFlowM3h;
-
-  /// Netto vermogen (verbruik − teruglevering), handig voor één grafieklijn.
-  double? get netPowerW {
-    final u = powerUseW, p = powerProdW;
-    if (u == null && p == null) return null;
-    return (u ?? 0) - (p ?? 0);
-  }
-}
-
-/// Dagtotalen zoals de Toon ze zelf bijhoudt (vanaf middernacht).
-///
-/// EXPERIMENTEEL: komt uit /happ_pwrusage?action=GetCurrentUsage, dat niet
-/// officieel gedocumenteerd is. Stroom staat daar in Wh (normaal + dal),
-/// gas in dm³ (= liter). Controleer de ruwe waarden in de API-verkenner.
-class DayUsage {
-  DayUsage({this.elecKwh, this.gasM3});
-
-  final double? elecKwh;
-  final double? gasM3;
-
-  /// Geeft null als het antwoord geen bruikbare dagtotalen bevat.
-  static DayUsage? fromJson(dynamic j) {
-    if (j is! Map) return null;
-    final power = j['powerUsage'];
-    final gas = j['gasUsage'];
-
-    double? elec;
-    if (power is Map) {
-      final normal = parseNum(power['dayUsage']);
-      final low = parseNum(power['dayLowUsage']);
-      if (normal != null || low != null) elec = ((normal ?? 0) + (low ?? 0)) / 1000.0;
-    }
-
-    double? gasM3;
-    if (gas is Map) {
-      final v = parseNum(gas['dayUsage']);
-      if (v != null) gasM3 = v / 1000.0;
-    }
-
-    if (elec == null && gasM3 == null) return null;
-    return DayUsage(elecKwh: elec, gasM3: gasM3);
-  }
 }
 
 class RrdPoint {
@@ -383,25 +374,16 @@ class ToonClient {
     return EnergySnapshot(devices, DateTime.now());
   }
 
-  /// EXPERIMENTEEL: dagtotalen stroom en gas. Geeft null als het endpoint
-  /// niet bestaat of geen bruikbaar antwoord geeft; de app valt dan terug
-  /// op een eigen schatting (zie DayBaselineStore).
-  Future<DayUsage?> getDayUsage() async {
-    try {
-      return DayUsage.fromJson(await _getJson('/happ_pwrusage?action=GetCurrentUsage'));
-    } catch (_) {
-      return null;
-    }
-  }
-
   /// EXPERIMENTEEL: historie uit de RRD-databases van Toon.
   /// loggerName bijv. 'gas_quantity', 'elec_quantity_nt', 'thermstat_currentTemp';
   /// rra bijv. '5yrhours', '10yrdays'. Controleer in de API-verkenner welke
   /// namen jouw Toon kent.
-  Future<List<RrdPoint>> getRrd(String loggerName, String rra, {DateTime? from}) async {
+  Future<List<RrdPoint>> getRrd(String loggerName, String rra,
+      {DateTime? from, DateTime? to}) async {
     final f = from == null ? '' : '&from=${from.millisecondsSinceEpoch ~/ 1000}';
+    final t = to == null ? '' : '&to=${to.millisecondsSinceEpoch ~/ 1000}';
     final j = await _getJson(
-        '/hcb_rrd?action=getRrdData&loggerName=$loggerName&rra=$rra&readableTime=0&nullForNaN=1$f');
+        '/hcb_rrd?action=getRrdData&loggerName=$loggerName&rra=$rra&readableTime=0&nullForNaN=1$f$t');
     final points = <RrdPoint>[];
     if (j is Map) {
       j.forEach((k, v) {
