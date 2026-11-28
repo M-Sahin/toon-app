@@ -1,0 +1,30 @@
+name: toon_app
+description: Persoonlijke app voor een geroote Toon 2 (lokaal netwerk).
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.1
+  shared_preferences: ^2.2.3
+  fl_chart: ^1.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    # Roboto Mono (Apache 2.0) voor de API-verkenner en ruwe meterdata,
+    # zodat monospace er op elk platform (ook web) hetzelfde uitziet.
+    - family: RobotoMono
+      fonts:
+        - asset: assets/fonts/RobotoMono-Regular.ttf
+        - asset: assets/fonts/RobotoMono-Medium.ttf
+          weight: 500

@@ -1,1 +1,108 @@
-# toon-app
+# Toon app (persoonlijk)
+
+Flutter-app voor een **geroote Toon 2** op het lokale netwerk. Praat direct met
+de HTTP-API van de Toon, zonder cloud of tussenserver.
+
+## Wat er in zit
+
+| Tab | Functie | API |
+|---|---|---|
+| Verwarming | Kamertemperatuur, brander-status, setpoint ±0,5 °C, standen (Comfort/Thuis/Slapen/Weg), volgende programmawissel | `happ_thermstat` ✅ |
+| Verbruik | Live stroom/teruglevering/gas, meterstanden, live-grafiek van deze sessie, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅ |
+| Programma | Weekprogramma aan/uit, terug naar programma, vakantiestand, temperatuur per stand | `changeSchemeState` ✅, `getThermostatStates` ⚠️ |
+| Instellingen | IP/poort, verbindingstest, **API-verkenner** | — |
+
+✅ = gebruikt door de Home Assistant-integraties `toon_climate` / `toon_smartmeter`.
+⚠️ = experimenteel, check op je eigen Toon met de API-verkenner.
+
+## Opzetten
+
+```bash
+git clone https://github.com/M-Sahin/toon-app.git
+cd toon-app
+flutter create . --org nl.prive --platforms android,ios   # maakt android/ en ios/ aan, laat lib/ staan
+rm test/widget_test.dart                                    # verwijst naar de demo-app
+flutter pub get
+flutter run
+```
+
+Lukt `pub get` niet door een versieconflict met `fl_chart`, zet dan de versie in
+`pubspec.yaml` op wat `flutter pub outdated` als nieuwste toont.
+
+### Android — verplicht
+
+De Toon praat alleen plain HTTP. In `android/app/src/main/AndroidManifest.xml`:
+
+```xml
+<manifest ...>
+    <!-- Staat standaard alleen in de debug-manifest; zonder dit faalt een release-build -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+
+    <application
+        android:usesCleartextTraffic="true"
+        ...>
+```
+
+### iOS — verplicht
+
+In `ios/Runner/Info.plist`:
+
+```xml
+<key>NSAppTransportSecurity</key>
+<dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+</dict>
+<key>NSLocalNetworkUsageDescription</key>
+<string>Verbinden met je Toon-thermostaat op het thuisnetwerk.</string>
+```
+
+iOS vraagt bij de eerste verbinding om toestemming voor het lokale netwerk; weiger je
+die, dan krijg je alleen timeouts.
+
+## Belangrijk: buiten de deur
+
+De webserver van een geroote Toon heeft **geen authenticatie**. Iedereen die de poort
+bereikt, kan je verwarming bedienen. Zet daarom **nooit** een port-forward op je router.
+
+Wil je de app buitenshuis gebruiken: zet een VPN op je thuisnetwerk (WireGuard op de
+router, of Tailscale op een Pi/NAS als *subnet router*). De app werkt dan ongewijzigd met
+het lokale IP.
+
+## Weekschema
+
+Het weekschema bewerken zit er nog niet in, omdat het endpoint niet publiek gedocumenteerd
+is. Zo vind je het op je eigen Toon (via SSH):
+
+```bash
+grep -rho "action=[A-Za-z]*" /qmf/www/ | sort -u
+```
+
+Zoek naar `happ_thermstat`-acties rond het programma, roep de lees-variant aan in de
+API-verkenner, en voeg dan een methode toe aan `ToonClient`. Test schrijfacties eerst
+met een kopie van het huidige schema bij de hand.
+
+## Volgende stappen
+
+- **Historie** — de presets "(exp.)" in de API-verkenner proberen `hcb_rrd` uit. Als
+  die op jouw firmware data geven, is een dag/week/maand-grafiek een kleine stap.
+- **Widget / snelknop** — "verwarming naar 21°" vanaf je homescreen (`home_widget`).
+- **Thuiskomst-automatisering** — geofence die de Toon op Thuis zet; dit werkt alleen
+  betrouwbaar via VPN of een lokale automatiseringsserver.
+
+## Structuur
+
+```
+lib/
+  main.dart                 app + navigatie
+  app_state.dart            IP/poort (shared_preferences) + client
+  toon_client.dart          alle API-calls en modellen
+  widgets/common.dart       polling-mixin, kaarten, formatting
+  screens/
+    thermostat_screen.dart
+    usage_screen.dart
+    program_screen.dart
+    settings_screen.dart
+    explorer_screen.dart
+assets/fonts/                Roboto Mono (monospace voor API-verkenner en ruwe meterdata)
+```

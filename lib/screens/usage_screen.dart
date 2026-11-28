@@ -1,0 +1,405 @@
+import 'dart:math' as math;
+
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
+
+import '../app_state.dart';
+import '../toon_client.dart';
+import '../widgets/common.dart';
+
+class UsageScreen extends StatefulWidget {
+  const UsageScreen({super.key});
+
+  @override
+  State<UsageScreen> createState() => _UsageScreenState();
+}
+
+class _UsageScreenState extends State<UsageScreen> with Polling<UsageScreen> {
+  EnergySnapshot? _snap;
+  String? _error;
+
+  // Live-samples van deze sessie (max ~1 uur bij 10 s interval).
+  final List<(DateTime, double)> _samples = [];
+  static const _maxSamples = 360;
+
+  @override
+  void initState() {
+    super.initState();
+    startPolling();
+  }
+
+  @override
+  Future<void> poll() async {
+    try {
+      final snap = await AppScope.read(context).client.getEnergy();
+      if (!mounted) return;
+      setState(() {
+        _snap = snap;
+        _error = null;
+        final w = snap.netPowerW;
+        if (w != null) {
+          _samples.add((snap.time, w));
+          if (_samples.length > _maxSamples) _samples.removeAt(0);
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _snap;
+    final ec = EnergyColors.of(context);
+
+    return RefreshIndicator(
+      onRefresh: poll,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          ScreenHeader(
+            'Verbruik',
+            subtitle: s == null ? null : 'Bijgewerkt om ${hhmm(s.time, seconds: true)}',
+            trailing: _error == null && s != null
+                ? StatusPill(label: 'Live', color: ec.ok)
+                : null,
+          ),
+          if (_error != null) ErrorCard(_error!, onRetry: poll),
+          if (s == null && _error == null) const LoadingView(),
+          if (s != null) ...[
+            _NetPowerCard(snapshot: s, samples: _samples),
+            const SectionTitle('Nu'),
+            TileGrid(children: [
+              StatTile(
+                  label: 'Stroomverbruik',
+                  value: fmt(s.powerUseW, digits: 0, unit: ' W'),
+                  icon: Icons.bolt,
+                  color: ec.power),
+              StatTile(
+                  label: 'Teruglevering',
+                  value: fmt(s.powerProdW, digits: 0, unit: ' W'),
+                  icon: Icons.solar_power_outlined,
+                  color: ec.solar),
+              StatTile(
+                  label: 'Gas laatste uur',
+                  value: fmt(s.gasLastHourM3, digits: 3, unit: ' m³'),
+                  icon: Icons.local_fire_department_outlined,
+                  color: ec.gas),
+              if (s.solarW != null)
+                StatTile(
+                    label: 'Zon (meter)',
+                    value: fmt(s.solarW, digits: 0, unit: ' W'),
+                    icon: Icons.wb_sunny_outlined,
+                    color: ec.solar),
+            ]),
+            const SectionTitle('Meterstanden'),
+            Card(
+              child: Column(children: [
+                _MeterRow(
+                    icon: Icons.south_west,
+                    color: ec.power,
+                    label: 'Stroom afgenomen',
+                    value: fmt(s.elecUseKwh, digits: 2, unit: ' kWh')),
+                const Divider(height: 1, indent: 72),
+                _MeterRow(
+                    icon: Icons.north_east,
+                    color: ec.solar,
+                    label: 'Stroom teruggeleverd',
+                    value: fmt(s.elecProdKwh, digits: 2, unit: ' kWh')),
+                const Divider(height: 1, indent: 72),
+                _MeterRow(
+                    icon: Icons.local_fire_department_outlined,
+                    color: ec.gas,
+                    label: 'Gas',
+                    value: fmt(s.gasM3, digits: 3, unit: ' m³')),
+              ]),
+            ),
+            const SizedBox(height: 12),
+            _AllMeters(devices: s.devices),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MeterRow extends StatelessWidget {
+  const _MeterRow(
+      {required this.icon, required this.color, required this.label, required this.value});
+  final IconData icon;
+  final Color color;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return ListTile(
+      leading: IconBadge(icon, color: color),
+      title: Text(label),
+      trailing: Text(value,
+          style: t.titleMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          )),
+    );
+  }
+}
+
+/// Grote kaart met het netto vermogen en de live-grafiek van deze sessie.
+class _NetPowerCard extends StatelessWidget {
+  const _NetPowerCard({required this.snapshot, required this.samples});
+  final EnergySnapshot snapshot;
+  final List<(DateTime, double)> samples;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final ec = EnergyColors.of(context);
+    final net = snapshot.netPowerW;
+    final producing = (net ?? 0) < 0;
+    final color = producing ? ec.solar : ec.power;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(producing ? Icons.north_east : Icons.south_west, size: 18, color: color),
+              const SizedBox(width: 6),
+              Text(producing ? 'Netto teruglevering' : 'Netto afname',
+                  style: t.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
+            ]),
+            const SizedBox(height: 4),
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                    text: fmt(net?.abs(), digits: 0),
+                    style: t.displaySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: color,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    )),
+                TextSpan(
+                    text: ' W',
+                    style: t.titleLarge?.copyWith(color: color, fontWeight: FontWeight.w500)),
+              ]),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(height: 180, child: _LiveChart(samples: samples)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Kiest een "mooie" stapgrootte (1, 2, 2,5 of 5 × 10ⁿ) voor ongeveer [target] stappen.
+double _niceStep(double range, {int target = 4}) {
+  if (range <= 0) return 1;
+  final raw = range / target;
+  final mag = math.pow(10, (math.log(raw) / math.ln10).floor()).toDouble();
+  for (final m in const [1.0, 2.0, 2.5, 5.0, 10.0]) {
+    if (m * mag >= raw) return m * mag;
+  }
+  return 10 * mag;
+}
+
+/// Tijdstappen in seconden die op klokwaarden vallen.
+const _timeSteps = [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+
+class _LiveChart extends StatelessWidget {
+  const _LiveChart({required this.samples});
+  final List<(DateTime, double)> samples;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final ec = EnergyColors.of(context);
+    final labelStyle = TextStyle(fontSize: 11, color: cs.onSurfaceVariant);
+
+    if (samples.length < 2) {
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const SizedBox(
+              width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(height: 12),
+          Text('Grafiek vult zich elke 10 seconden…', style: labelStyle),
+        ]),
+      );
+    }
+
+    // x = seconden sinds middernacht: fl_chart legt de labels op veelvouden
+    // van het interval, zo vallen ze op ronde kloktijden (14:05:00, 14:05:30…).
+    final first = samples.first.$1;
+    final t0 = DateTime(first.year, first.month, first.day);
+    final spots = [
+      for (final (time, w) in samples)
+        FlSpot(time.difference(t0).inMilliseconds / 1000.0, w),
+    ];
+    final span = spots.last.x - spots.first.x;
+    final xStep = _timeSteps
+        .firstWhere((s) => span / s <= 4, orElse: () => _timeSteps.last)
+        .toDouble();
+    final showSeconds = xStep < 60;
+
+    // y-as op ronde getallen, inclusief 0 zodat het vlak eerlijk is.
+    final ys = spots.map((s) => s.y);
+    final lo = math.min(0.0, ys.reduce(math.min));
+    final hi = math.max(0.0, ys.reduce(math.max));
+    final yStep = _niceStep(hi - lo == 0 ? 100 : hi - lo, target: 5);
+    final minY = (lo / yStep).floor() * yStep;
+    var maxY = (hi / yStep).ceil() * yStep;
+    if (maxY == minY) maxY = minY + yStep;
+
+    String yLabel(double v) {
+      if (v.abs() >= 1000) return '${fmt(v / 1000, digits: v % 1000 == 0 ? 0 : 1)}k';
+      return fmt(v, digits: 0);
+    }
+
+    final line = ec.power;
+    return LineChart(
+      duration: const Duration(milliseconds: 300),
+      LineChartData(
+        minX: spots.first.x,
+        maxX: spots.last.x,
+        minY: minY,
+        maxY: maxY,
+        clipData: const FlClipData.all(),
+        gridData: FlGridData(
+          show: true,
+          drawVerticalLine: false,
+          horizontalInterval: yStep,
+          getDrawingHorizontalLine: (v) => FlLine(
+            color: v == 0 ? cs.outline : cs.outlineVariant.withValues(alpha: 0.6),
+            strokeWidth: v == 0 ? 1.2 : 1,
+            dashArray: v == 0 ? null : [4, 4],
+          ),
+        ),
+        borderData: FlBorderData(show: false),
+        titlesData: FlTitlesData(
+          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          bottomTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 26,
+              interval: xStep,
+              // Alleen labels op ronde tijden, niet op de randen van de data.
+              minIncluded: false,
+              maxIncluded: false,
+              getTitlesWidget: (v, meta) => SideTitleWidget(
+                meta: meta,
+                // Houdt het eerste label binnen de kaart.
+                fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
+                child: Text(
+                  hhmm(t0.add(Duration(milliseconds: (v * 1000).round())),
+                      seconds: showSeconds),
+                  style: labelStyle,
+                ),
+              ),
+            ),
+          ),
+          leftTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 40,
+              interval: yStep,
+              getTitlesWidget: (v, meta) => SideTitleWidget(
+                meta: meta,
+                child: Text(yLabel(v), style: labelStyle),
+              ),
+            ),
+          ),
+        ),
+        lineTouchData: LineTouchData(
+          touchTooltipData: LineTouchTooltipData(
+            getTooltipColor: (_) => cs.inverseSurface,
+            getTooltipItems: (spots) => [
+              for (final s in spots)
+                LineTooltipItem(
+                  '${hhmm(t0.add(Duration(milliseconds: (s.x * 1000).round())), seconds: true)}\n'
+                  '${fmt(s.y, digits: 0, unit: ' W')}',
+                  TextStyle(color: cs.onInverseSurface, fontWeight: FontWeight.w600),
+                ),
+            ],
+          ),
+        ),
+        lineBarsData: [
+          LineChartBarData(
+            spots: spots,
+            isCurved: true,
+            preventCurveOverShooting: true,
+            barWidth: 2.5,
+            color: line,
+            dotData: const FlDotData(show: false),
+            // Afname (boven 0) in stroomkleur, teruglevering (onder 0) in groen.
+            belowBarData: BarAreaData(
+              show: true,
+              cutOffY: 0,
+              applyCutOffY: true,
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [line.withValues(alpha: 0.30), line.withValues(alpha: 0.02)],
+              ),
+            ),
+            aboveBarData: BarAreaData(
+              show: true,
+              cutOffY: 0,
+              applyCutOffY: true,
+              color: ec.solar.withValues(alpha: 0.22),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Alle ruwe meters — handig om te zien welke types jouw meteradapter levert.
+class _AllMeters extends StatelessWidget {
+  const _AllMeters({required this.devices});
+  final List<MeterDevice> devices;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      child: ExpansionTile(
+        shape: const Border(),
+        collapsedShape: const Border(),
+        leading: const IconBadge(Icons.developer_board),
+        title: const Text('Alle meters (ruw)'),
+        subtitle: Text('${devices.length} apparaten'),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          for (final d in devices)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${d.key} · ${d.type}',
+                      style: monoStyle.copyWith(fontWeight: FontWeight.w500, fontSize: 13)),
+                  for (final e in d.raw.entries.where((e) => e.key.startsWith('Current')))
+                    Text('${e.key}: ${e.value}',
+                        style: monoStyle.copyWith(color: cs.onSurfaceVariant)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
