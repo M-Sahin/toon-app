@@ -15,23 +15,43 @@ de HTTP-API van de Toon, zonder cloud of tussenserver.
 ✅ = gebruikt door de Home Assistant-integraties `toon_climate` / `toon_smartmeter`.
 ⚠️ = experimenteel, check op je eigen Toon met de API-verkenner.
 
-## Opzetten
+## APK installeren (Android)
+
+Bij elke push naar `main` of `add-flutter-app` bouwt GitHub Actions automatisch een APK
+(workflow `.github/workflows/android-apk.yml`).
+
+1. Open op je telefoon de **Releases** van deze repo en download `toon-app-<versie>.apk`.
+2. Open het bestand en sta "installeren uit onbekende bronnen" toe voor je browser of
+   bestandsbeheer als Android daarom vraagt.
+3. Open de app, vul bij **Instellingen** het IP-adres en de poort van je Toon in en tik op
+   **Test**.
+
+De APK is ondertekend met een tijdelijke debug-sleutel die per build verschilt. Een nieuwe
+versie installeren kan daardoor alleen na het verwijderen van de oude (je moet dan het
+IP-adres opnieuw invullen).
+
+Een nieuwe release maak je door `version:` in `pubspec.yaml` te verhogen. Bij dezelfde
+versie wordt de APK in de bestaande release vervangen.
+
+## Zelf bouwen
 
 ```bash
 git clone https://github.com/M-Sahin/toon-app.git
 cd toon-app
-flutter create . --org nl.prive --platforms android,ios   # maakt android/ en ios/ aan, laat lib/ staan
-rm test/widget_test.dart                                    # verwijst naar de demo-app
 flutter pub get
-flutter run
+flutter run                     # of: flutter build apk --release
 ```
+
+Voor iOS maak je eerst de iOS-projectbestanden aan met
+`flutter create . --org nl.prive --platforms ios` (laat `lib/` staan).
 
 Lukt `pub get` niet door een versieconflict met `fl_chart`, zet dan de versie in
 `pubspec.yaml` op wat `flutter pub outdated` als nieuwste toont.
 
-### Android — verplicht
+### Android
 
-De Toon praat alleen plain HTTP. In `android/app/src/main/AndroidManifest.xml`:
+De Toon praat alleen plain HTTP. Dit staat al goed in
+`android/app/src/main/AndroidManifest.xml` in deze repo:
 
 ```xml
 <manifest ...>
@@ -45,7 +65,7 @@ De Toon praat alleen plain HTTP. In `android/app/src/main/AndroidManifest.xml`:
 
 ### iOS — verplicht
 
-In `ios/Runner/Info.plist`:
+Na het aanmaken van `ios/`, in `ios/Runner/Info.plist`:
 
 ```xml
 <key>NSAppTransportSecurity</key>
