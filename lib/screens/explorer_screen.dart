@@ -36,6 +36,8 @@ class _ExplorerScreenState extends State<ExplorerScreen> {
     'Gas vandaag (exp.)': () => _todayRrd('gas_quantity'),
     'Stroom vandaag normaal (exp.)': () => _todayRrd('elec_quantity_nt'),
     'Stroom vandaag dal (exp.)': () => _todayRrd('elec_quantity_lt'),
+    'Terug vandaag normaal (exp.)': () => _todayRrd('elec_quantity_nt_produ'),
+    'Terug vandaag dal (exp.)': () => _todayRrd('elec_quantity_lt_produ'),
     'Stroom laatste uur (exp.)': () {
       final now = DateTime.now();
       final from = now.subtract(const Duration(hours: 1));

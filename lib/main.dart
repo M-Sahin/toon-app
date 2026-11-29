@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'app_state.dart';
+import 'tariffs.dart';
 import 'energy_service.dart';
+import 'screens/costs_screen.dart';
 import 'screens/program_screen.dart';
 import 'screens/settings_screen.dart';
 import 'screens/thermostat_screen.dart';
@@ -10,6 +12,7 @@ import 'screens/usage_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final state = await AppState.load();
+  await TariffStore.instance.load();
   final energy = EnergyService(state);
   runApp(AppScope(
     state: state,
@@ -106,13 +109,14 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     // Zonder adres eerst naar instellingen.
-    final index = state.isConfigured ? _index : 3;
+    final index = state.isConfigured ? _index : 4;
 
     // Bewust geen IndexedStack: alleen het zichtbare scherm pollt de Toon.
     final body = switch (index) {
       0 => const ThermostatScreen(),
       1 => const UsageScreen(),
-      2 => const ProgramScreen(),
+      2 => const CostsScreen(),
+      3 => const ProgramScreen(),
       _ => const SettingsScreen(),
     };
 
@@ -136,6 +140,10 @@ class _HomeShellState extends State<HomeShell> {
               icon: Icon(Icons.bolt_outlined),
               selectedIcon: Icon(Icons.bolt),
               label: 'Verbruik'),
+          NavigationDestination(
+              icon: Icon(Icons.euro_outlined),
+              selectedIcon: Icon(Icons.euro),
+              label: 'Kosten'),
           NavigationDestination(
               icon: Icon(Icons.calendar_month_outlined),
               selectedIcon: Icon(Icons.calendar_month),

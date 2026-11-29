@@ -126,4 +126,8 @@ class EnergyScope extends InheritedNotifier<EnergyService> {
 
   static EnergyService of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<EnergyScope>()!.notifier!;
+
+  /// Zonder te abonneren op wijzigingen (voor callbacks).
+  static EnergyService read(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<EnergyScope>()!.notifier!;
 }

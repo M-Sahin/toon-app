@@ -4,6 +4,7 @@ import '../app_state.dart';
 import '../toon_client.dart';
 import '../widgets/common.dart';
 import 'explorer_screen.dart';
+import 'tariffs_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -170,6 +171,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ]),
           ),
         ),
+        const SectionTitle('Kosten'),
+        Card(
+          child: ListTile(
+            leading: const IconBadge(Icons.euro),
+            title: const Text('Tarieven'),
+            subtitle: const Text('Stroom, gas en vaste kosten'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const TariffsScreen())),
+          ),
+        ),
         const SectionTitle('Hulpmiddelen'),
         Card(
           child: ListTile(
@@ -184,7 +196,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 24),
         Center(
-          child: Text('Toon-app 0.6.0 · werkt alleen op je thuisnetwerk of via VPN',
+          child: Text('Toon-app 0.7.0 · werkt alleen op je thuisnetwerk of via VPN',
               textAlign: TextAlign.center,
               style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
         ),

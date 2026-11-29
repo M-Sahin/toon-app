@@ -4,6 +4,8 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../energy_service.dart';
+import '../tariffs.dart';
+import 'costs_screen.dart' show euro;
 import '../power_history.dart';
 import '../today_usage.dart';
 import '../toon_client.dart';
@@ -116,6 +118,21 @@ class _UsageScreenState extends State<UsageScreen> {
           color: ec.gas,
         ),
       ]),
+      if (energy.today != null) ...[
+        const SizedBox(height: 12),
+        ValueListenableBuilder<Tariffs>(
+          valueListenable: TariffStore.instance,
+          builder: (context, tariffs, _) => TileGrid(children: [
+            StatTile(
+              label: 'Kosten vandaag',
+              value: euro(todayCost(energy.today!, tariffs, s.time)),
+              icon: Icons.euro,
+              color: Theme.of(context).colorScheme.primary,
+              caption: '${_caption(energy.today!.gas)} · incl. vaste kosten',
+            ),
+          ]),
+        ),
+      ],
       const SizedBox(height: 12),
       _PowerChartCard(
         samples: samples,

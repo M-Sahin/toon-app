@@ -232,6 +232,10 @@ class EnergySnapshot {
   double? importKwhFor({required bool low}) =>
       _sum(_where((d) => d.isImport && d.isLowTariff == low).map((d) => d.elecKwh));
 
+  /// Meterstand teruglevering per tarief (kWh).
+  double? exportKwhFor({required bool low}) =>
+      _sum(_where((d) => d.isExport && d.isLowTariff == low).map((d) => d.elecKwh));
+
   MeterDevice? get _gas {
     for (final d in devices) {
       if (d.isGas && d.gasM3 != null) return d;

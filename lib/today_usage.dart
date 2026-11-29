@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'tariffs.dart';
 import 'toon_client.dart';
 
 // "Verbruik vandaag" (gas en stroomafname van het net).
@@ -203,9 +204,13 @@ class TodayValue {
 }
 
 class TodayUsage {
-  const TodayUsage({required this.gas, required this.elec});
+  const TodayUsage({required this.gas, required this.elec, this.elecNormalKwh, this.elecLowKwh});
   final TodayValue gas;
   final TodayValue elec;
+
+  /// Stroom vandaag per tarief; alleen bekend als het uit de Toon-historie komt.
+  final double? elecNormalKwh;
+  final double? elecLowKwh;
 }
 
 /// Combineert beide bronnen. Eén voor de hele app; haalt de historie hooguit
@@ -248,6 +253,7 @@ TodayUsage combineToday(DayStarts? starts, EnergySnapshot s, TodayEstimate estim
   }
 
   TodayValue? elec;
+  double? normalKwh, lowKwh;
   final n = st?.elecNormal, l = st?.elecLow;
   if (n != null && l != null) {
     final dn = plausibleDiff(s.importKwhFor(low: false), n.value, max: 150);
@@ -256,11 +262,30 @@ TodayUsage combineToday(DayStarts? starts, EnergySnapshot s, TodayEstimate estim
       // Het latere van de twee beginmomenten bepaalt vanaf wanneer het telt.
       final since = n.time.isAfter(l.time) ? n.time : l.time;
       elec = TodayValue(dn + dl, since, fromMidnight: since == day);
+      normalKwh = dn;
+      lowKwh = dl;
     }
   }
 
   return TodayUsage(
     gas: gas ?? TodayValue(estimate.gasM3, estimate.since, fromMidnight: false),
     elec: elec ?? TodayValue(estimate.elecKwh, estimate.since, fromMidnight: false),
+    elecNormalKwh: normalKwh,
+    elecLowKwh: lowKwh,
   );
+}
+
+/// Kosten van vandaag (€): verbruik × tarief plus vaste kosten over dezelfde
+/// periode (vanaf het beginmoment tot [now]). Null als er geen verbruik bekend is.
+double? todayCost(TodayUsage u, Tariffs t, DateTime now) {
+  final gas = u.gas.value;
+  final elec = u.elec.value;
+  if (gas == null && elec == null) return null;
+  final elecCost = u.elecNormalKwh != null && u.elecLowKwh != null
+      ? u.elecNormalKwh! * t.elecNormal + u.elecLowKwh! * t.elecLow
+      : (elec ?? 0) * t.elecNormal;
+  final since = [u.gas.since, u.elec.since].whereType<DateTime>().fold<DateTime?>(
+      null, (a, b) => a == null || b.isBefore(a) ? b : a);
+  final days = since == null ? 0.0 : now.difference(since).inMilliseconds / Duration.millisecondsPerDay;
+  return elecCost + (gas ?? 0) * t.gas + t.fixedPerDay * (days < 0 ? 0 : days);
 }

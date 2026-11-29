@@ -9,6 +9,7 @@ de HTTP-API van de Toon, zonder cloud of tussenserver.
 |---|---|---|
 | Verwarming | Kamertemperatuur, brander-status, setpoint ±0,5 °C, standen (Comfort/Thuis/Slapen/Weg), volgende programmawissel | `happ_thermstat` ✅ |
 | Verbruik | Stroom nu en gas vandaag in één oogopslag, stroom vandaag, gas laatste uur, grafiek stroomverbruik over 1, 6 of 24 uur (historie van de Toon per 5 minuten, plus live), meterstanden, ruwe meterlijst | `hdrv_zwave?action=getDevices.json` ✅, `hcb_rrd` (historie) ⚠️ |
+| Kosten | Kosten in euro's per uur, dag, week, maand en jaar (stroom, gas, vaste kosten), totaal van de lopende periode, lijst per periode; tarieven instelbaar | `hcb_rrd` (uur- en dagstanden) ⚠️ |
 | Programma | Weekprogramma aan/uit, terug naar programma, vakantiestand, temperatuur per stand | `changeSchemeState` ✅, `getThermostatStates` ⚠️ |
 | Instellingen | IP/poort, verbindingstest, **API-verkenner** | — |
 
@@ -120,6 +121,20 @@ live stuk aan met eigen metingen (elke 10 s, zolang de app open is). Het lopende
 5-minutenblok, dat de Toon al met een eindtijd in de toekomst labelt, wordt overgeslagen.
 Zonder Toon-historie toont de grafiek alleen de eigen metingen van het laatste uur.
 
+### Kosten
+
+De kosten zijn een indicatie: verbruik uit de meterstand-historie van de Toon
+(`hcb_rrd`, uurstanden `5yrhours` voor uur/dag/week, dagstanden `10yrdays` voor maand/jaar)
+maal de tarieven, plus de vaste kosten naar rato van de tijd. Stroom wordt per tarief
+(normaal/dal) gerekend, zoals de Toon het meet. Tarieven stel je in bij
+**Instellingen → Tarieven** (standaard: Eneco 3 jaar vast). Teruglevering telt alleen mee
+als je een vergoeding per kWh invult; de lognamen daarvoor
+(`elec_quantity_nt_produ` / `elec_quantity_lt_produ`) zijn niet bevestigd — check ze met de
+knoppen "Terug vandaag … (exp.)" in de API-verkenner.
+
+De Toon heeft alleen historie vanaf het moment dat hij logt. Verbruik van een eerdere
+(niet-geroote) Toon zit niet op deze Toon.
+
 ## Belangrijk: buiten de deur
 
 De webserver van een geroote Toon heeft **geen authenticatie**. Iedereen die de poort
@@ -160,11 +175,15 @@ lib/
   today_usage.dart          verbruik vandaag (Toon-historie + eigen terugval)
   power_history.dart        bewaarde metingen voor de stroomgrafiek (laatste uur)
   energy_service.dart       meet elke 10 s zolang de app open is, op elk tabblad
+  tariffs.dart              tarieven (opgeslagen op de telefoon)
+  cost_history.dart         kosten per uur/dag/week/maand/jaar uit de Toon-historie
   widgets/common.dart       polling-mixin, kaarten, formatting
   screens/
     thermostat_screen.dart
     usage_screen.dart
     program_screen.dart
+    costs_screen.dart
+    tariffs_screen.dart
     settings_screen.dart
     explorer_screen.dart
 assets/fonts/                Roboto Mono (monospace voor API-verkenner en ruwe meterdata)
