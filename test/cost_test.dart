@@ -8,18 +8,18 @@ void main() {
   const t = Tariffs(); // Eneco-contract van de gebruiker
 
   group('tarieven', () {
-    test('vaste kosten per dag', () {
-      expect(t.fixedPerYear, closeTo(131.88 + 500.17 + 95.88 + 230.81, 1e-9));
-      expect(t.fixedPerDay, closeTo(958.74 / 365, 1e-9));
-      expect(const Tariffs(taxReductionYear: 600).fixedPerYear, closeTo(358.74, 1e-9));
-    });
-
     test('opslaan en teruglezen', () {
       const x = Tariffs(elecNormal: 0.3, feedInPerKwh: 0.05);
       final back = Tariffs.fromJson(x.toJson());
       expect(back.elecNormal, 0.3);
       expect(back.feedInPerKwh, 0.05);
       expect(Tariffs.fromJson(const Tariffs().toJson()).feedInPerKwh, isNull);
+    });
+
+    test('oude opslag met vaste kosten wordt gewoon gelezen', () {
+      final t2 = Tariffs.fromJson({'gas': 1.5, 'elecGridYear': 500.17, 'taxReductionYear': 600});
+      expect(t2.gas, 1.5);
+      expect(t2.elecNormal, 0.29531);
     });
   });
 
@@ -79,34 +79,38 @@ void main() {
     });
   });
 
-  group('kosten', () {
-    final now = DateTime(2026, 11, 29, 12);
+  group('kosten (alleen verbruik)', () {
+    final b = CostBucket(
+      start: DateTime(2026, 11, 28),
+      end: DateTime(2026, 11, 29),
+      hasData: true,
+      elecNormalKwh: 4,
+      elecLowKwh: 6,
+      gasM3: 3,
+    );
+    const elec = 4 * 0.29531 + 6 * 0.29217;
+    const gas = 3 * 1.72103;
 
-    test('dagkosten: stroom per tarief, gas en vaste kosten', () {
-      final b = CostBucket(
-        start: DateTime(2026, 11, 28),
-        end: DateTime(2026, 11, 29),
-        hasData: true,
-        elecNormalKwh: 4,
-        elecLowKwh: 6,
-        gasM3: 3,
-      );
-      expect(b.elecCost(t), closeTo(4 * 0.29531 + 6 * 0.29217, 1e-9));
-      expect(b.gasCost(t), closeTo(3 * 1.72103, 1e-9));
-      expect(b.fixedCost(t, now), closeTo(958.74 / 365, 1e-9));
-      expect(b.total(t, now), closeTo(4 * 0.29531 + 6 * 0.29217 + 3 * 1.72103 + 958.74 / 365, 1e-9));
+    test('stroom per tarief plus gas, geen vaste kosten', () {
+      expect(b.elecCost(t), closeTo(elec, 1e-9));
+      expect(b.gasCost(t), closeTo(gas, 1e-9));
+      expect(b.total(t), closeTo(elec + gas, 1e-9));
     });
 
-    test('lopende dag: vaste kosten tot nu', () {
-      final b = CostBucket(start: DateTime(2026, 11, 29), end: DateTime(2026, 11, 30), hasData: true);
-      expect(b.fixedCost(t, now), closeTo(958.74 / 365 / 2, 1e-9));
+    test('filter stroom / gas / alles', () {
+      expect(b.totalFor(CostFilter.all, t), closeTo(elec + gas, 1e-9));
+      expect(b.totalFor(CostFilter.elec, t), closeTo(elec, 1e-9));
+      expect(b.totalFor(CostFilter.gas, t), closeTo(gas, 1e-9));
     });
 
-    test('teruglevering alleen met vergoeding', () {
-      final b = CostBucket(
-          start: DateTime(2026, 11, 28), end: DateTime(2026, 11, 29), hasData: true, exportKwh: 10);
-      expect(b.feedIn(t), 0);
-      expect(b.feedIn(const Tariffs(feedInPerKwh: 0.1)), closeTo(1, 1e-9));
+    test('teruglevering alleen met vergoeding, en alleen bij stroom', () {
+      final x = CostBucket(
+          start: DateTime(2026, 11, 28), end: DateTime(2026, 11, 29), hasData: true, exportKwh: 10, gasM3: 1);
+      expect(x.feedIn(t), 0);
+      const withFeedIn = Tariffs(feedInPerKwh: 0.1);
+      expect(x.feedIn(withFeedIn), closeTo(1, 1e-9));
+      expect(x.totalFor(CostFilter.elec, withFeedIn), closeTo(-1, 1e-9));
+      expect(x.totalFor(CostFilter.gas, withFeedIn), closeTo(1.72103, 1e-9));
     });
   });
 
@@ -134,15 +138,14 @@ void main() {
     });
   });
 
-  test('kosten vandaag', () {
-    final now = DateTime(2026, 11, 29, 20);
+  test('kosten vandaag: alleen verbruik', () {
     final u = TodayUsage(
       gas: TodayValue(0.3, DateTime(2026, 11, 29, 14), fromMidnight: false),
       elec: TodayValue(2.0, DateTime(2026, 11, 29, 14), fromMidnight: false),
       elecNormalKwh: 0.5,
       elecLowKwh: 1.5,
     );
-    const expected = 0.5 * 0.29531 + 1.5 * 0.29217 + 0.3 * 1.72103 + 958.74 / 365 * 6 / 24;
-    expect(todayCost(u, t, now), closeTo(expected, 1e-9));
+    const expected = 0.5 * 0.29531 + 1.5 * 0.29217 + 0.3 * 1.72103;
+    expect(todayCost(u, t), closeTo(expected, 1e-9));
   });
 }

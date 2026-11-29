@@ -1,7 +1,7 @@
 name: toon_app
 description: Persoonlijke app voor een geroote Toon 2 (lokaal netwerk).
 publish_to: 'none'
-version: 0.7.0+7
+version: 0.8.0+8
 
 environment:
   sdk: '>=3.6.0 <4.0.0'

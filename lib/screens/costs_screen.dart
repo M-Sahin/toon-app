@@ -48,7 +48,9 @@ class CostsScreen extends StatefulWidget {
 }
 
 class _CostsScreenState extends State<CostsScreen> {
-  static CostPeriod _period = CostPeriod.day; // onthouden tussen tabbladwissels
+  // Onthouden tussen tabbladwissels.
+  static CostPeriod _period = CostPeriod.day;
+  static CostFilter _filter = CostFilter.all;
   List<CostBucket>? _buckets;
   String? _error;
   bool _loading = false;
@@ -122,6 +124,21 @@ class _CostsScreenState extends State<CostsScreen> {
                 selected: {_period},
                 onSelectionChanged: (s) => _setPeriod(s.first),
               ),
+              const SizedBox(height: 8),
+              SegmentedButton<CostFilter>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                segments: const [
+                  ButtonSegment(value: CostFilter.all, label: Text('Alles'), icon: Icon(Icons.euro, size: 18)),
+                  ButtonSegment(value: CostFilter.elec, label: Text('Stroom'), icon: Icon(Icons.bolt, size: 18)),
+                  ButtonSegment(
+                      value: CostFilter.gas,
+                      label: Text('Gas'),
+                      icon: Icon(Icons.local_fire_department_outlined, size: 18)),
+                ],
+                selected: {_filter},
+                onSelectionChanged: (s) => setState(() => _filter = s.first),
+              ),
               const SizedBox(height: 16),
               if (_error != null) ErrorCard(_error!, onRetry: () => _load(force: true)),
               if (buckets == null && _error == null) const LoadingView(),
@@ -151,22 +168,25 @@ class _CostsScreenState extends State<CostsScreen> {
       ];
     }
     final current = buckets.last;
+    final f = _filter;
     final ec = EnergyColors.of(context);
     final cs = Theme.of(context).colorScheme;
-    double sum(double Function(CostBucket) f) => withData.fold(0.0, (a, b) => a + f(b));
+    double sum(double Function(CostBucket) fn) => withData.fold(0.0, (a, b) => a + fn(b));
 
     return [
       _TotalCard(
-        title: _period.currentLabel,
-        amount: current.hasData ? current.total(t, now) : null,
-        parts: current.hasData
+        title: f == CostFilter.all ? _period.currentLabel : '${_period.currentLabel} · ${f.label.toLowerCase()}',
+        amount: current.hasData ? current.totalFor(f, t) : null,
+        usage: current.hasData && f != CostFilter.all ? usageText(f, current) : null,
+        // Bij "Alles" de verdeling stroom/gas; bij een filter is het bedrag al één soort.
+        parts: current.hasData && f == CostFilter.all
             ? [
-                ('Stroom', current.elecCost(t) - current.feedIn(t), ec.power),
+                ('Stroom', current.totalFor(CostFilter.elec, t), ec.power),
                 ('Gas', current.gasCost(t), ec.gas),
-                ('Vast', current.fixedCost(t, now), cs.outline),
               ]
             : const [],
-        footer: '${_period.rangeLabel}: ${euro(sum((b) => b.total(t, now)))}'
+        footer: '${_period.rangeLabel}: ${euro(sum((b) => b.totalFor(f, t)))}'
+            '${f != CostFilter.all ? ' · ${f == CostFilter.elec ? fmt(sum((b) => b.elecKwh), digits: 1, unit: ' kWh') : fmt(sum((b) => b.gasM3), digits: 2, unit: ' m³')}' : ''}'
             '${withData.length < buckets.length ? ' (${withData.length} met gegevens)' : ''}',
       ),
       const SizedBox(height: 12),
@@ -174,13 +194,16 @@ class _CostsScreenState extends State<CostsScreen> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 20, 16, 12),
           child: Column(children: [
-            SizedBox(height: 220, child: _CostChart(period: _period, buckets: buckets, tariffs: t, now: now)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 16, children: [
-              _Legend('Stroom', ec.power),
-              _Legend('Gas', ec.gas),
-              _Legend('Vaste kosten', cs.outline),
-            ]),
+            SizedBox(
+                height: 220,
+                child: _CostChart(period: _period, filter: f, buckets: buckets, tariffs: t)),
+            if (f == CostFilter.all) ...[
+              const SizedBox(height: 8),
+              Wrap(spacing: 16, children: [
+                _Legend('Stroom', ec.power),
+                _Legend('Gas', ec.gas),
+              ]),
+            ],
           ]),
         ),
       ),
@@ -191,11 +214,8 @@ class _CostsScreenState extends State<CostsScreen> {
             if (b != withData.last) const Divider(height: 1, indent: 16),
             ListTile(
               title: Text(bucketTitle(_period, b.start)),
-              subtitle: Text(
-                '${fmt(b.elecKwh, digits: 1, unit: ' kWh')} · ${fmt(b.gasM3, digits: 2, unit: ' m³')}'
-                '${b.exportKwh > 0 ? ' · ${fmt(b.exportKwh, digits: 1, unit: ' kWh')} terug' : ''}',
-              ),
-              trailing: Text(euro(b.total(t, now)),
+              subtitle: Text(usageText(f, b)),
+              trailing: Text(euro(b.totalFor(f, t)),
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w600,
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -206,8 +226,8 @@ class _CostsScreenState extends State<CostsScreen> {
       ),
       const SizedBox(height: 12),
       Text(
-        'Indicatie op basis van de meterstanden van de Toon en je tarieven; '
-        'de jaarnota van je leverancier kan afwijken.'
+        'Alleen de kosten van je verbruik (meterstanden van de Toon × je tarieven), '
+        'zonder vaste kosten. Indicatie; de jaarnota van je leverancier kan afwijken.'
         '${t.feedInPerKwh == null ? ' Teruglevering is niet meegerekend.' : ''}',
         style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
       ),
@@ -215,10 +235,28 @@ class _CostsScreenState extends State<CostsScreen> {
   }
 }
 
+/// Verbruik van een periode als tekst, passend bij het filter.
+String usageText(CostFilter f, CostBucket b) {
+  final terug = b.exportKwh > 0 ? ' · ${fmt(b.exportKwh, digits: 1, unit: ' kWh')} terug' : '';
+  return switch (f) {
+    CostFilter.all => '${fmt(b.elecKwh, digits: 1, unit: ' kWh')} · ${fmt(b.gasM3, digits: 2, unit: ' m³')}$terug',
+    CostFilter.elec => '${fmt(b.elecKwh, digits: 1, unit: ' kWh')} '
+        '(normaal ${fmt(b.elecNormalKwh, digits: 1)} · dal ${fmt(b.elecLowKwh, digits: 1)})$terug',
+    CostFilter.gas => fmt(b.gasM3, digits: 2, unit: ' m³'),
+  };
+}
+
 class _TotalCard extends StatelessWidget {
-  const _TotalCard({required this.title, required this.amount, required this.parts, required this.footer});
+  const _TotalCard({
+    required this.title,
+    required this.amount,
+    required this.parts,
+    required this.footer,
+    this.usage,
+  });
   final String title;
   final double? amount;
+  final String? usage;
   final List<(String, double, Color)> parts;
   final String footer;
 
@@ -240,6 +278,7 @@ class _TotalCard extends StatelessWidget {
                   fontWeight: FontWeight.w700,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 )),
+            if (usage != null) Text(usage!, style: t.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
             if (parts.isNotEmpty) ...[
               const SizedBox(height: 10),
               Wrap(spacing: 14, runSpacing: 6, children: [
@@ -275,11 +314,16 @@ class _Legend extends StatelessWidget {
 }
 
 class _CostChart extends StatelessWidget {
-  const _CostChart({required this.period, required this.buckets, required this.tariffs, required this.now});
+  const _CostChart({
+    required this.period,
+    required this.filter,
+    required this.buckets,
+    required this.tariffs,
+  });
   final CostPeriod period;
+  final CostFilter filter;
   final List<CostBucket> buckets;
   final Tariffs tariffs;
-  final DateTime now;
 
   /// Elke hoeveelste staaf een label krijgt, zodat ze niet overlappen.
   int get _labelEvery => switch (period) {
@@ -296,9 +340,12 @@ class _CostChart extends StatelessWidget {
     final ec = EnergyColors.of(context);
     final labelStyle = TextStyle(fontSize: 11, color: cs.onSurfaceVariant);
 
-    double elec(CostBucket b) => math.max(0, b.elecCost(tariffs) - b.feedIn(tariffs));
-    final maxTotal = buckets.fold<double>(
-        0, (m, b) => b.hasData ? math.max(m, elec(b) + b.gasCost(tariffs) + b.fixedCost(tariffs, now)) : m);
+    // Per staaf: gas en stroom binnen het filter (stroom na teruglevering, niet negatief).
+    double elec(CostBucket b) =>
+        filter == CostFilter.gas ? 0 : math.max(0, b.totalFor(CostFilter.elec, tariffs));
+    double gas(CostBucket b) => filter == CostFilter.elec ? 0 : b.gasCost(tariffs);
+    final maxTotal =
+        buckets.fold<double>(0, (m, b) => b.hasData ? math.max(m, elec(b) + gas(b)) : m);
     final step = _niceEuroStep(maxTotal);
     final maxY = math.max(step, (maxTotal / step).ceil() * step);
 
@@ -349,15 +396,18 @@ class _CostChart extends StatelessWidget {
             getTooltipItem: (group, _, rod, __) {
               final b = buckets[group.x];
               if (!b.hasData) return null;
+              final lines = [
+                if (filter != CostFilter.gas)
+                  'Stroom ${euro(b.elecCost(tariffs))} (${fmt(b.elecKwh, digits: 1)} kWh)',
+                if (filter != CostFilter.gas && b.feedIn(tariffs) > 0) 'Terug −${euro(b.feedIn(tariffs))}',
+                if (filter != CostFilter.elec) 'Gas ${euro(b.gasCost(tariffs))} (${fmt(b.gasM3, digits: 2)} m³)',
+              ];
               return BarTooltipItem(
-                '${bucketTitle(period, b.start)}\n${euro(b.total(tariffs, now))}\n',
+                '${bucketTitle(period, b.start)}\n${euro(b.totalFor(filter, tariffs))}\n',
                 TextStyle(color: cs.onInverseSurface, fontWeight: FontWeight.w700),
                 children: [
                   TextSpan(
-                    text: 'Stroom ${euro(b.elecCost(tariffs))} (${fmt(b.elecKwh, digits: 1)} kWh)\n'
-                        'Gas ${euro(b.gasCost(tariffs))} (${fmt(b.gasM3, digits: 2)} m³)\n'
-                        'Vast ${euro(b.fixedCost(tariffs, now))}'
-                        '${b.feedIn(tariffs) > 0 ? '\nTerug −${euro(b.feedIn(tariffs))}' : ''}',
+                    text: lines.join('\n'),
                     style: TextStyle(color: cs.onInverseSurface, fontWeight: FontWeight.w400, fontSize: 12),
                   ),
                 ],
@@ -370,17 +420,15 @@ class _CostChart extends StatelessWidget {
             () {
               final b = buckets[i];
               final e = b.hasData ? elec(b) : 0.0;
-              final g = b.hasData ? b.gasCost(tariffs) : 0.0;
-              final f = b.hasData ? b.fixedCost(tariffs, now) : 0.0;
+              final g = b.hasData ? gas(b) : 0.0;
               return BarChartGroupData(x: i, barRods: [
                 BarChartRodData(
-                  toY: e + g + f,
+                  toY: e + g,
                   width: period == CostPeriod.year ? 28 : (period == CostPeriod.hour ? 7 : 9),
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
                   rodStackItems: [
-                    BarChartRodStackItem(0, f, cs.outline),
-                    BarChartRodStackItem(f, f + g, ec.gas),
-                    BarChartRodStackItem(f + g, f + g + e, ec.power),
+                    BarChartRodStackItem(0, g, ec.gas),
+                    BarChartRodStackItem(g, g + e, ec.power),
                   ],
                 ),
               ]);

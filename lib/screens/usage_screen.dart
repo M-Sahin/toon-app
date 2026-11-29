@@ -125,10 +125,10 @@ class _UsageScreenState extends State<UsageScreen> {
           builder: (context, tariffs, _) => TileGrid(children: [
             StatTile(
               label: 'Kosten vandaag',
-              value: euro(todayCost(energy.today!, tariffs, s.time)),
+              value: euro(todayCost(energy.today!, tariffs)),
               icon: Icons.euro,
               color: Theme.of(context).colorScheme.primary,
-              caption: '${_caption(energy.today!.gas)} · incl. vaste kosten',
+              caption: '${_caption(energy.today!.gas)} · stroom + gas',
             ),
           ]),
         ),

@@ -28,11 +28,6 @@ class _TariffsScreenState extends State<TariffsScreen> {
         'elecNormal': TextEditingController(text: _txt(t.elecNormal, 5)),
         'elecLow': TextEditingController(text: _txt(t.elecLow, 5)),
         'gas': TextEditingController(text: _txt(t.gas, 5)),
-        'elecSupplyYear': TextEditingController(text: _txt(t.elecSupplyYear, 2)),
-        'elecGridYear': TextEditingController(text: _txt(t.elecGridYear, 2)),
-        'gasSupplyYear': TextEditingController(text: _txt(t.gasSupplyYear, 2)),
-        'gasGridYear': TextEditingController(text: _txt(t.gasGridYear, 2)),
-        'taxReductionYear': TextEditingController(text: _txt(t.taxReductionYear, 2)),
         'feedInPerKwh': TextEditingController(text: _txt(t.feedInPerKwh, 5)),
       };
 
@@ -54,11 +49,6 @@ class _TariffsScreenState extends State<TariffsScreen> {
       elecNormal: v('elecNormal'),
       elecLow: v('elecLow'),
       gas: v('gas'),
-      elecSupplyYear: v('elecSupplyYear'),
-      elecGridYear: v('elecGridYear'),
-      gasSupplyYear: v('gasSupplyYear'),
-      gasGridYear: v('gasGridYear'),
-      taxReductionYear: v('taxReductionYear'),
       feedInPerKwh: feedIn.isEmpty ? null : _parse(feedIn),
     ));
     if (mounted) {
@@ -115,23 +105,17 @@ class _TariffsScreenState extends State<TariffsScreen> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
           children: [
             Text(
-              'Bedragen inclusief belastingen en btw, zoals op je contractoverzicht. '
-              'Standaard staan de tarieven van je Eneco-contract (3 jaar vast) ingevuld.',
+              'Tarieven per kWh en m³, inclusief belastingen en btw, zoals op je '
+              'contractoverzicht. Standaard staan die van je Eneco-contract (3 jaar vast) '
+              'ingevuld. Vaste kosten rekent de app niet mee.',
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SectionTitle('Stroom'),
             _field('elecNormal', 'Normaaltarief', 'per kWh'),
             _field('elecLow', 'Daltarief', 'per kWh'),
-            _field('elecSupplyYear', 'Vaste leveringskosten', 'per jaar'),
-            _field('elecGridYear', 'Systeembeheerkosten', 'per jaar'),
             const SectionTitle('Gas'),
             _field('gas', 'Gastarief', 'per m³'),
-            _field('gasSupplyYear', 'Vaste leveringskosten', 'per jaar'),
-            _field('gasGridYear', 'Systeembeheerkosten', 'per jaar'),
-            const SectionTitle('Overig'),
-            _field('taxReductionYear', 'Vermindering energiebelasting', 'per jaar',
-                helper: 'Staat meestal als aparte regel op je contract of jaarnota. '
-                    'Vul het bedrag positief in; het wordt van de vaste kosten afgetrokken.'),
+            const SectionTitle('Teruglevering'),
             _field('feedInPerKwh', 'Vergoeding teruglevering', 'per kWh',
                 optional: true,
                 helper: 'Leeg laten om teruglevering niet mee te rekenen. Met salderen '

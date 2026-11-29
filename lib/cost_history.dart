@@ -1,8 +1,8 @@
 import 'tariffs.dart';
 import 'toon_client.dart';
 
-/// Kosten per uur, dag, week, maand of jaar, berekend uit de meterstand-
-/// historie van de Toon (hcb_rrd) en de tarieven.
+/// Kosten van het verbruik per uur, dag, week, maand of jaar, berekend uit de
+/// meterstand-historie van de Toon (hcb_rrd) en de tarieven. Zonder vaste kosten.
 ///
 /// Uur/dag/week gebruiken de uurstanden (rra=5yrhours), maand/jaar de
 /// dagstanden (rra=10yrdays). Verbruik in een periode = verschil tussen
@@ -114,15 +114,25 @@ class CostBucket {
   double gasCost(Tariffs t) => gasM3 * t.gas;
   double feedIn(Tariffs t) => exportKwh * (t.feedInPerKwh ?? 0);
 
-  /// Vaste kosten naar rato van de tijd; voor de lopende periode tot [now].
-  double fixedCost(Tariffs t, DateTime now) {
-    final until = end.isAfter(now) ? now : end;
-    final ms = until.difference(start).inMilliseconds;
-    return ms <= 0 ? 0 : t.fixedPerDay * ms / Duration.millisecondsPerDay;
-  }
+  /// Kosten van het verbruik (geen vaste kosten), minus eventuele terugleververgoeding.
+  double total(Tariffs t) => elecCost(t) + gasCost(t) - feedIn(t);
 
-  double total(Tariffs t, DateTime now) =>
-      elecCost(t) + gasCost(t) + fixedCost(t, now) - feedIn(t);
+  /// Kosten binnen het filter.
+  double totalFor(CostFilter f, Tariffs t) => switch (f) {
+        CostFilter.all => total(t),
+        CostFilter.elec => elecCost(t) - feedIn(t),
+        CostFilter.gas => gasCost(t),
+      };
+}
+
+/// Welke kosten het kostenscherm toont.
+enum CostFilter {
+  all('Alles'),
+  elec('Stroom'),
+  gas('Gas');
+
+  const CostFilter(this.label);
+  final String label;
 }
 
 /// Live meterstanden om het lopende stuk aan te vullen (kWh / m³).

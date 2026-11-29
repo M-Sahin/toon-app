@@ -176,7 +176,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: ListTile(
             leading: const IconBadge(Icons.euro),
             title: const Text('Tarieven'),
-            subtitle: const Text('Stroom, gas en vaste kosten'),
+            subtitle: const Text('Prijs per kWh en per m³'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context)
                 .push(MaterialPageRoute(builder: (_) => const TariffsScreen())),
@@ -196,7 +196,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 24),
         Center(
-          child: Text('Toon-app 0.7.0 · werkt alleen op je thuisnetwerk of via VPN',
+          child: Text('Toon-app 0.8.0 · werkt alleen op je thuisnetwerk of via VPN',
               textAlign: TextAlign.center,
               style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
         ),

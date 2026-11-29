@@ -275,17 +275,14 @@ TodayUsage combineToday(DayStarts? starts, EnergySnapshot s, TodayEstimate estim
   );
 }
 
-/// Kosten van vandaag (€): verbruik × tarief plus vaste kosten over dezelfde
-/// periode (vanaf het beginmoment tot [now]). Null als er geen verbruik bekend is.
-double? todayCost(TodayUsage u, Tariffs t, DateTime now) {
+/// Kosten van het verbruik vandaag (€), zonder vaste kosten.
+/// Null als er geen verbruik bekend is.
+double? todayCost(TodayUsage u, Tariffs t) {
   final gas = u.gas.value;
   final elec = u.elec.value;
   if (gas == null && elec == null) return null;
   final elecCost = u.elecNormalKwh != null && u.elecLowKwh != null
       ? u.elecNormalKwh! * t.elecNormal + u.elecLowKwh! * t.elecLow
       : (elec ?? 0) * t.elecNormal;
-  final since = [u.gas.since, u.elec.since].whereType<DateTime>().fold<DateTime?>(
-      null, (a, b) => a == null || b.isBefore(a) ? b : a);
-  final days = since == null ? 0.0 : now.difference(since).inMilliseconds / Duration.millisecondsPerDay;
-  return elecCost + (gas ?? 0) * t.gas + t.fixedPerDay * (days < 0 ? 0 : days);
+  return elecCost + (gas ?? 0) * t.gas;
 }
